@@ -1,4 +1,6 @@
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 import tkinter as tk
 from tkinter import ttk
 
@@ -11,17 +13,68 @@ BACKGROUND = "#f3f6f4"
 SURFACE = "#ffffff"
 INK = "#172c2c"
 MUTED = "#496461"
+LINE = "#dce7e1"
 TEAL = "#176b59"
 BLUE = "#315c94"
 FONT = "Helvetica"
+
+
+class UsageChart(tk.Canvas):
+    def __init__(self, parent, title: str, color: str):
+        super().__init__(parent, background=SURFACE, height=200, width=300, highlightthickness=0)
+        self.title = title
+        self.color = color
+        self.points: deque[tuple[datetime, float]] = deque(maxlen=60)
+        self.bind("<Configure>", self.draw)
+
+    def add_point(self, time: datetime, percent: float):
+        self.points.append((time, percent))
+        self.draw()
+
+    def draw(self, _event=None):
+        self.delete("all")
+        left, top = 46, 49
+        right, bottom = self.winfo_width() - 22, self.winfo_height() - 30
+        if right <= left or bottom <= top:
+            return
+        self.create_text(18, 22, anchor="w", text=self.title, fill=INK, font=(FONT, 11, "bold"))
+        for percent in (0, 50, 100):
+            y = bottom - (bottom - top) * percent / 100
+            self.create_line(left, y, right, y, fill=LINE)
+            self.create_text(
+                left - 7, y, anchor="e", text=f"{percent}%", fill=MUTED, font=(FONT, 9),
+            )
+        if not self.points:
+            return
+        first_time = self.points[0][0]
+        last_time = self.points[-1][0]
+        duration = max((last_time - first_time).total_seconds(), 1)
+        coordinates = []
+        for time, percent in self.points:
+            x = left + (right - left) * (time - first_time).total_seconds() / duration
+            y = bottom - (bottom - top) * percent / 100
+            coordinates.extend((x, y))
+        if len(coordinates) >= 4:
+            self.create_line(*coordinates, width=2.5, fill=self.color)
+        x, y = coordinates[-2:]
+        self.create_oval(x - 3, y - 3, x + 3, y + 3, fill=self.color, outline="")
+        self.create_text(
+            left, bottom + 13, anchor="w", text=first_time.strftime("%H:%M:%S"),
+            fill=MUTED, font=(FONT, 9),
+        )
+        if first_time != last_time:
+            self.create_text(
+                right, bottom + 13, anchor="e", text=last_time.strftime("%H:%M:%S"),
+                fill=MUTED, font=(FONT, 9),
+            )
 
 
 class MonitorWindow:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("System Monitor")
-        self.root.geometry("820x400")
-        self.root.minsize(760, 330)
+        self.root.geometry("920x680")
+        self.root.minsize(780, 615)
         self.root.configure(background=BACKGROUND)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -30,6 +83,8 @@ class MonitorWindow:
         self.snapshot: Snapshot | None = None
         self.sample_job = None
         self.sample_timer = None
+        self.disk_animation = None
+        self.disk_target = 0.0
         self.disk_value = tk.DoubleVar(value=0)
 
         self.interval = tk.StringVar(value="2")
@@ -62,6 +117,7 @@ class MonitorWindow:
         page = tk.Frame(self.root, background=BACKGROUND, padx=24, pady=20)
         page.pack(fill="both", expand=True)
         page.columnconfigure((0, 1), weight=1, uniform="half")
+        page.rowconfigure(2, weight=1)
 
         header = tk.Frame(page, background=BACKGROUND)
         header.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 16))
@@ -89,8 +145,13 @@ class MonitorWindow:
         self.metric_card(page, 0, "Загрузка процессора", self.cpu, self.cpu_info, TEAL)
         self.metric_card(page, 1, "Использование памяти", self.memory, self.memory_info, BLUE)
 
+        self.cpu_chart = UsageChart(page, "Загрузка процессора за время работы", TEAL)
+        self.cpu_chart.grid(row=2, column=0, sticky="nsew", padx=(0, 6), pady=(12, 0))
+        self.memory_chart = UsageChart(page, "Использование памяти за время работы", BLUE)
+        self.memory_chart.grid(row=2, column=1, sticky="nsew", padx=(6, 0), pady=(12, 0))
+
         storage = tk.Frame(page, background=SURFACE, padx=18, pady=12)
-        storage.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        storage.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         storage.columnconfigure(1, weight=1)
         tk.Label(
             storage, text="Накопитель", background=SURFACE, foreground=INK,
@@ -108,7 +169,7 @@ class MonitorWindow:
         ).grid(row=1, column=0, columnspan=3, sticky="ew", pady=(9, 0))
 
         footer = tk.Frame(page, background=BACKGROUND)
-        footer.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(9, 0))
+        footer.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(9, 0))
         tk.Label(
             footer, textvariable=self.status, background=BACKGROUND, foreground=MUTED,
             font=(FONT, 10), anchor="w",
@@ -170,6 +231,8 @@ class MonitorWindow:
             f"Занято {format_bytes(snapshot.memory_used)} из {format_bytes(snapshot.memory_total)}"
             f"\nДоступно {format_bytes(snapshot.memory_available)}"
         )
+        self.cpu_chart.add_point(snapshot.collected_at, snapshot.cpu_percent)
+        self.memory_chart.add_point(snapshot.collected_at, snapshot.memory_percent)
         self.status.set(f"Последнее обновление в {snapshot.collected_at:%H:%M:%S}")
         mounts = tuple(disk.mount for disk in snapshot.disks)
         if self.disk_picker["values"] != mounts:
@@ -182,13 +245,25 @@ class MonitorWindow:
         disk = next((disk for disk in self.snapshot.disks if disk.mount == self.disk.get()), None)
         if disk is None:
             self.disk_info.set("Сведения о накопителях недоступны")
-            self.disk_value.set(0)
+            self.disk_target = 0
         else:
             self.disk_info.set(
                 f"{disk.percent:.1f} %  ·  Занято {format_bytes(disk.used)}"
                 f" из {format_bytes(disk.total)}\nСвободно {format_bytes(disk.free)}"
             )
-            self.disk_value.set(disk.percent)
+            self.disk_target = disk.percent
+        if self.disk_animation is None:
+            self.animate_disk()
+
+    def animate_disk(self):
+        current = self.disk_value.get()
+        remaining = self.disk_target - current
+        if abs(remaining) < 0.5:
+            self.disk_value.set(self.disk_target)
+            self.disk_animation = None
+            return
+        self.disk_value.set(current + remaining * 0.24)
+        self.disk_animation = self.root.after(20, self.animate_disk)
 
     def close(self):
         self.executor.shutdown(wait=False, cancel_futures=True)
