@@ -36,6 +36,13 @@ class Snapshot:
     disks: tuple[Disk, ...]
 
 
+@dataclass(frozen=True)
+class Process:
+    pid: int
+    name: str
+    memory: int | None
+
+
 def format_bytes(value: int | None) -> str:
     if value is None:
         return "Недоступно"
@@ -107,11 +114,11 @@ class Monitor:
         self.disks: tuple[Disk, ...] = ()
         self.disks_updated_at = float("-inf")
 
-    def collect(self) -> Snapshot:
+    def collect(self, *, refresh_disks: bool = False) -> Snapshot:
         # Для измерения загрузки ЦП сравниваем два замера в фоновом потоке.
         cpu_percent = psutil.cpu_percent(interval=0.15)
         memory = psutil.virtual_memory()
-        if monotonic() - self.disks_updated_at >= 5:
+        if refresh_disks or monotonic() - self.disks_updated_at >= 5:
             try:
                 self.disks = get_disks()
             except (OSError, psutil.Error):
@@ -131,3 +138,12 @@ class Monitor:
             memory_percent=memory.percent,
             disks=self.disks,
         )
+
+
+def get_processes() -> list[Process]:
+    processes = []
+    for process in psutil.process_iter(["pid", "name", "memory_info"]):
+        info = process.info
+        memory = info["memory_info"]
+        processes.append(Process(info["pid"], info["name"] or "Недоступно", memory.rss if memory else None))
+    return sorted(processes, key=lambda process: process.pid)

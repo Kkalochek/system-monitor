@@ -1,12 +1,14 @@
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from pathlib import Path
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog, messagebox, ttk
 
 import psutil
 
-from system_monitor.metrics import Monitor, Snapshot, format_bytes
+from system_monitor.metrics import Monitor, Snapshot, format_bytes, get_processes
+from system_monitor.report import save_report
 
 
 BACKGROUND = "#f3f6f4"
@@ -82,6 +84,7 @@ class MonitorWindow:
         self.monitor: Monitor | None = None
         self.snapshot: Snapshot | None = None
         self.sample_job = None
+        self.report_job = None
         self.sample_timer = None
         self.disk_animation = None
         self.disk_target = 0.0
@@ -96,6 +99,7 @@ class MonitorWindow:
         self.disk = tk.StringVar()
         self.disk_info = tk.StringVar(value="Получение сведений о накопителях…")
         self.status = tk.StringVar(value="Ожидание первого замера")
+        self.report_status = tk.StringVar()
 
         self.build()
         self.start_sample()
@@ -140,8 +144,12 @@ class MonitorWindow:
             toolbar, textvariable=self.interval, values=("1", "2", "5", "10"),
             state="readonly", width=3,
         )
-        picker.pack(side="left")
+        picker.pack(side="left", padx=(0, 10))
         picker.bind("<<ComboboxSelected>>", self.change_interval)
+        self.report_button = ttk.Button(toolbar, text="Сохранить HTML-отчёт", command=self.export_report)
+        self.report_button.pack(side="left")
+        self.report_button.state(["disabled"])
+
         self.metric_card(page, 0, "Загрузка процессора", self.cpu, self.cpu_info, TEAL)
         self.metric_card(page, 1, "Использование памяти", self.memory, self.memory_info, BLUE)
 
@@ -170,10 +178,11 @@ class MonitorWindow:
 
         footer = tk.Frame(page, background=BACKGROUND)
         footer.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(9, 0))
-        tk.Label(
-            footer, textvariable=self.status, background=BACKGROUND, foreground=MUTED,
-            font=(FONT, 10), anchor="w",
-        ).pack(fill="x")
+        for variable in (self.status, self.report_status):
+            tk.Label(
+                footer, textvariable=variable, background=BACKGROUND, foreground=MUTED,
+                font=(FONT, 10), anchor="w",
+            ).pack(fill="x")
 
     def metric_card(self, page, column, title, value, detail, color):
         card = tk.Frame(page, background=SURFACE, padx=18, pady=10)
@@ -191,10 +200,10 @@ class MonitorWindow:
             font=(FONT, 10), anchor="w", justify="left", wraplength=315,
         ).pack(anchor="w")
 
-    def collect(self):
+    def collect(self, *, refresh_disks=False):
         if self.monitor is None:
             self.monitor = Monitor()
-        return self.monitor.collect()
+        return self.monitor.collect(refresh_disks=refresh_disks)
 
     def start_sample(self):
         self.sample_timer = None
@@ -240,6 +249,8 @@ class MonitorWindow:
         if self.disk.get() not in mounts:
             self.disk.set(mounts[0] if mounts else "")
         self.update_disk()
+        if self.report_job is None:
+            self.report_button.state(["!disabled"])
 
     def update_disk(self, _event=None):
         disk = next((disk for disk in self.snapshot.disks if disk.mount == self.disk.get()), None)
@@ -264,6 +275,40 @@ class MonitorWindow:
             return
         self.disk_value.set(current + remaining * 0.24)
         self.disk_animation = self.root.after(20, self.animate_disk)
+
+    def export_report(self):
+        selected = filedialog.asksaveasfilename(
+            parent=self.root, title="Сохранить отчёт", defaultextension=".html",
+            filetypes=[("HTML-отчёт", "*.html")],
+            initialfile=f"system-monitor-{datetime.now():%Y-%m-%d_%H-%M-%S}.html",
+        )
+        if not selected:
+            return
+        path = Path(selected)
+        self.report_button.state(["disabled"])
+        self.report_status.set("Формирование отчёта…")
+        self.report_job = self.executor.submit(self.create_report, path)
+        self.poll_report()
+
+    def create_report(self, path: Path):
+        save_report(path, self.collect(refresh_disks=True), get_processes())
+        return path
+
+    def poll_report(self):
+        if not self.report_job.done():
+            self.root.after(60, self.poll_report)
+            return
+        job = self.report_job
+        self.report_job = None
+        self.report_button.state(["!disabled"])
+        try:
+            path = job.result()
+        except (OSError, ValueError, psutil.Error) as error:
+            self.report_status.set("Отчёт не сохранён")
+            messagebox.showerror("Не удалось сохранить отчёт", str(error), parent=self.root)
+            return
+        self.report_status.set(f"Сохранён отчёт {path.name}")
+        messagebox.showinfo("Отчёт сохранён", str(path), parent=self.root)
 
     def close(self):
         self.executor.shutdown(wait=False, cancel_futures=True)
