@@ -1,6 +1,7 @@
+from collections.abc import Callable
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from system_monitor.files import FileEntry, FileWorkspace
 
@@ -22,7 +23,7 @@ class FileBrowser(ttk.Frame):
         self.status = tk.StringVar(master=self, value="Выберите рабочую папку.")
 
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(2, weight=1)
+        self.rowconfigure(3, weight=1)
 
         toolbar = ttk.Frame(self)
         toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 10))
@@ -37,8 +38,21 @@ class FileBrowser(ttk.Frame):
         ttk.Label(path_bar, text="Текущая папка").pack(side="left", padx=(0, 8))
         ttk.Entry(path_bar, textvariable=self.path, state="readonly").pack(side="left", fill="x", expand=True)
 
+        actions = ttk.Frame(self)
+        actions.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        self.create_file_button = ttk.Button(
+            actions, text="Создать файл", state="disabled",
+            command=lambda: self.create_entry("Создать файл", FileWorkspace.create_file),
+        )
+        self.create_file_button.pack(side="left")
+        self.create_directory_button = ttk.Button(
+            actions, text="Создать папку", state="disabled",
+            command=lambda: self.create_entry("Создать папку", FileWorkspace.create_directory),
+        )
+        self.create_directory_button.pack(side="left", padx=8)
+
         table_frame = ttk.Frame(self)
-        table_frame.grid(row=2, column=0, sticky="nsew")
+        table_frame.grid(row=3, column=0, sticky="nsew")
         self.table = ttk.Treeview(table_frame, columns=("name", "type"), show="headings", selectmode="browse")
         self.table.heading("name", text="Имя")
         self.table.heading("type", text="Тип")
@@ -51,7 +65,7 @@ class FileBrowser(ttk.Frame):
         scrollbar.pack(side="right", fill="y")
         self.table.pack(side="left", fill="both", expand=True)
 
-        ttk.Label(self, textvariable=self.status).grid(row=3, column=0, sticky="w", pady=(8, 0))
+        ttk.Label(self, textvariable=self.status).grid(row=4, column=0, sticky="w", pady=(8, 0))
 
     def choose_workspace(self):
         initial = self.workspace.root if self.workspace else Path.home()
@@ -83,6 +97,37 @@ class FileBrowser(ttk.Frame):
         self.status.set(f"Объектов: {len(entries)}" if entries else "Папка пуста.")
         self.up_button.configure(state="disabled" if workspace.current == workspace.root else "normal")
         self.refresh_button.configure(state="normal")
+        self.create_file_button.configure(state="normal")
+        self.create_directory_button.configure(state="normal")
+
+    def create_entry(self, title: str, create: Callable[[FileWorkspace, str], Path]):
+        workspace = self.workspace
+        if workspace is None:
+            return
+
+        parent = self.winfo_toplevel()
+        name = simpledialog.askstring(title, "Введите имя", parent=parent)
+        if name is None:
+            return
+
+        try:
+            created = create(workspace, name)
+        except FileExistsError:
+            messagebox.showerror(title, f"Имя «{name}» уже занято в текущей папке.", parent=parent)
+            return
+        except FileNotFoundError:
+            messagebox.showerror(title, "Текущая папка больше недоступна.", parent=parent)
+            return
+        except PermissionError as error:
+            detail = "Недостаточно прав для записи в текущую папку." if error.errno else str(error)
+            messagebox.showerror(title, detail, parent=parent)
+            return
+        except (ValueError, OSError, RuntimeError) as error:
+            messagebox.showerror(title, str(error), parent=parent)
+            return
+
+        self.refresh()
+        self.status.set(f"Объект «{created.name}» создан.")
 
     def go_up(self):
         if self.workspace is not None and self.workspace.current != self.workspace.root:

@@ -59,3 +59,75 @@ class FileWorkspaceTests(unittest.TestCase):
             self.workspace.read_directory(child / "Нет такой папки")
 
         self.assertEqual(self.workspace.current, child)
+
+    def test_creates_empty_file_in_working_directory(self):
+        path = self.workspace.create_file("Заметки.txt")
+
+        self.assertEqual(path, self.root / "Заметки.txt")
+        self.assertEqual(path.read_bytes(), b"")
+        self.assertEqual(self.workspace.read_directory(), [FileEntry("Заметки.txt", "file")])
+
+    def test_creates_directory_inside_current_subdirectory(self):
+        child = self.root / "Документы"
+        child.mkdir()
+        self.workspace.read_directory(child)
+
+        path = self.workspace.create_directory("Новая папка")
+
+        self.assertEqual(path, child / "Новая папка")
+        self.assertEqual(self.workspace.current, child)
+        self.assertEqual(self.workspace.read_directory(), [FileEntry("Новая папка", "directory")])
+
+    def test_creation_preserves_existing_file_and_directory(self):
+        file = self.root / "Заметки.txt"
+        file.write_bytes(b"keep this content")
+        directory = self.root / "Документы"
+        directory.mkdir()
+
+        for create in (self.workspace.create_file, self.workspace.create_directory):
+            for path in (file, directory):
+                with self.subTest(operation=create.__name__, name=path.name):
+                    with self.assertRaises(FileExistsError):
+                        create(path.name)
+
+        self.assertEqual(file.read_bytes(), b"keep this content")
+        self.assertTrue(directory.is_dir())
+
+    def test_creation_rejects_invalid_names(self):
+        for create in (self.workspace.create_file, self.workspace.create_directory):
+            for name in ("", "  ", ".", "..", "../Вне папки", "folder/file", "folder\\file", "a\x00b"):
+                with self.subTest(operation=create.__name__, name=name):
+                    with self.assertRaises(ValueError):
+                        create(name)
+
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertFalse((self.base / "Вне папки").exists())
+
+    def test_creation_treats_dangling_symlink_as_existing_name(self):
+        target = self.base / "Вне папки"
+        link = self.root / "Ссылка"
+        link.symlink_to(target)
+
+        for create in (self.workspace.create_file, self.workspace.create_directory):
+            with self.subTest(operation=create.__name__):
+                with self.assertRaises(FileExistsError):
+                    create(link.name)
+
+        self.assertTrue(link.is_symlink())
+        self.assertFalse(target.exists())
+
+    def test_creation_rejects_current_directory_replaced_with_external_symlink(self):
+        child = self.root / "Документы"
+        child.mkdir()
+        self.workspace.read_directory(child)
+        child.rmdir()
+        outside = self.base / "Соседняя папка"
+        outside.mkdir()
+        child.symlink_to(outside, target_is_directory=True)
+
+        with self.assertRaises(PermissionError):
+            self.workspace.create_file("Заметки.txt")
+        with self.assertRaises(PermissionError):
+            self.workspace.create_directory("Новая папка")
+
+        self.assertEqual(list(outside.iterdir()), [])
