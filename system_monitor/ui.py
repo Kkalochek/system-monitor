@@ -7,6 +7,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import psutil
 
+from system_monitor.file_browser import FileBrowser
 from system_monitor.metrics import Monitor, Snapshot, format_bytes, get_processes
 from system_monitor.report import save_report
 
@@ -118,8 +119,11 @@ class MonitorWindow:
             bordercolor="#e5eee9",
             thickness=12,
         )
-        page = tk.Frame(self.root, background=BACKGROUND, padx=24, pady=20)
-        page.pack(fill="both", expand=True)
+        notebook = ttk.Notebook(self.root)
+        notebook.pack(fill="both", expand=True)
+        page = tk.Frame(notebook, background=BACKGROUND, padx=24, pady=18)
+        notebook.add(page, text="Мониторинг")
+        notebook.add(FileBrowser(notebook), text="Файлы")
         page.columnconfigure((0, 1), weight=1, uniform="half")
         page.rowconfigure(2, weight=1)
 
