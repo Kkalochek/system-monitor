@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
+from shutil import copyfileobj, rmtree
 from stat import S_ISDIR, S_ISLNK, S_ISREG
 
 
@@ -38,17 +39,54 @@ class FileWorkspace:
         return entries
 
     def create_file(self, name: str) -> Path:
-        target = self._creation_path(name)
+        target = self._entry_path(name)
         with target.open("xb"):
             pass
         return target
 
     def create_directory(self, name: str) -> Path:
-        target = self._creation_path(name)
+        target = self._entry_path(name)
         target.mkdir()
         return target
 
-    def _creation_path(self, name: str) -> Path:
+    def copy_entry(self, name: str, destination: Path) -> Path:
+        source = self._entry_path(name)
+        directory = self._resolve_directory(destination)
+        if not directory.is_dir():
+            raise NotADirectoryError("Выберите папку назначения.")
+
+        mode = source.lstat().st_mode
+        if S_ISDIR(mode) and any(source.samefile(parent) for parent in (directory, *directory.parents)):
+            raise ValueError("Нельзя скопировать папку в неё саму или в её подпапку.")
+
+        target = directory / source.name
+        self._copy(source, target, mode)
+        return target
+
+    def _copy(self, source: Path, target: Path, mode: int) -> None:
+        if S_ISDIR(mode):
+            target.mkdir()
+            try:
+                for child in source.iterdir():
+                    self._copy(child, target / child.name, child.lstat().st_mode)
+            except BaseException:
+                rmtree(target)
+                raise
+        elif S_ISREG(mode):
+            with source.open("rb") as original:
+                destination_file = target.open("xb")
+                try:
+                    with destination_file:
+                        copyfileobj(original, destination_file)
+                except BaseException:
+                    target.unlink()
+                    raise
+        else:
+            raise ValueError(
+                f"Объект «{source.name}» нельзя скопировать. Выберите обычный файл или папку без ссылок."
+            )
+
+    def _entry_path(self, name: str) -> Path:
         if not name.strip() or name in {".", ".."} or any(char in name for char in "/\\\x00"):
             raise ValueError("Введите имя файла или папки без разделителей пути.")
         return self._resolve_directory(self.current) / name

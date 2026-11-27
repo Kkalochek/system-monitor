@@ -50,6 +50,8 @@ class FileBrowser(ttk.Frame):
             command=lambda: self.create_entry("Создать папку", FileWorkspace.create_directory),
         )
         self.create_directory_button.pack(side="left", padx=8)
+        self.copy_button = ttk.Button(actions, text="Копировать…", command=self.copy_entry, state="disabled")
+        self.copy_button.pack(side="left")
 
         table_frame = ttk.Frame(self)
         table_frame.grid(row=3, column=0, sticky="nsew")
@@ -60,6 +62,7 @@ class FileBrowser(ttk.Frame):
         self.table.column("type", width=165, stretch=False)
         self.table.bind("<Double-1>", self.open_clicked_entry)
         self.table.bind("<Return>", lambda _event: self.open_entry(self.table.focus()))
+        self.table.bind("<<TreeviewSelect>>", self.update_copy_button)
         scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
         self.table.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
@@ -99,6 +102,49 @@ class FileBrowser(ttk.Frame):
         self.refresh_button.configure(state="normal")
         self.create_file_button.configure(state="normal")
         self.create_directory_button.configure(state="normal")
+        self.update_copy_button()
+
+    def selected_entry(self) -> FileEntry | None:
+        selection = self.table.selection()
+        return self.entries.get(selection[0]) if selection else None
+
+    def update_copy_button(self, _event=None):
+        entry = self.selected_entry()
+        enabled = entry is not None and entry.kind in {"file", "directory"}
+        self.copy_button.configure(state="normal" if enabled else "disabled")
+
+    def copy_entry(self):
+        workspace = self.workspace
+        entry = self.selected_entry()
+        if workspace is None or entry is None or entry.kind not in {"file", "directory"}:
+            return
+
+        parent = self.winfo_toplevel()
+        destination = filedialog.askdirectory(
+            parent=parent, title="Выберите папку для копии", initialdir=str(workspace.root), mustexist=True,
+        )
+        if not destination:
+            return
+
+        title = "Не удалось скопировать"
+        try:
+            copied = workspace.copy_entry(entry.name, Path(destination))
+        except FileExistsError:
+            messagebox.showerror(title, f"Имя «{entry.name}» уже занято в папке назначения.", parent=parent)
+            return
+        except FileNotFoundError:
+            messagebox.showerror(title, "Исходный объект или папка назначения больше недоступны.", parent=parent)
+            return
+        except PermissionError as error:
+            detail = "Недостаточно прав для копирования." if error.errno else str(error)
+            messagebox.showerror(title, detail, parent=parent)
+            return
+        except (ValueError, OSError, RuntimeError) as error:
+            messagebox.showerror(title, str(error), parent=parent)
+            return
+
+        self.show_directory(workspace, copied.parent)
+        self.status.set(f"Объект «{copied.name}» скопирован.")
 
     def create_entry(self, title: str, create: Callable[[FileWorkspace, str], Path]):
         workspace = self.workspace
