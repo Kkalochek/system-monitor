@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -5,7 +6,7 @@ import unittest
 from system_monitor.files import FileEntry, FileWorkspace
 
 
-class FileWorkspaceTests(unittest.TestCase):
+class TemporaryWorkspaceTestCase(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -14,6 +15,8 @@ class FileWorkspaceTests(unittest.TestCase):
         self.root.mkdir()
         self.workspace = FileWorkspace(self.root)
 
+
+class FileWorkspaceTests(TemporaryWorkspaceTestCase):
     def test_lists_directories_before_files(self):
         (self.root / "Z папка").mkdir()
         (self.root / "a.txt").touch()
@@ -222,3 +225,99 @@ class FileWorkspaceTests(unittest.TestCase):
         self.assertEqual(list(destination.iterdir()), [])
         self.assertTrue(link.is_symlink())
         self.assertEqual(outside.read_bytes(), b"private")
+
+
+@unittest.skipUnless(hasattr(os, "O_NOFOLLOW_ANY"), "Требуется поддержка O_NOFOLLOW_ANY в macOS и Python")
+class MoveEntryTests(TemporaryWorkspaceTestCase):
+    def test_moves_file_from_current_directory_and_preserves_content(self):
+        folder = self.root / "Документы"
+        folder.mkdir()
+        source = folder / "Заметки.txt"
+        source.write_bytes(b"original")
+        original_inode = source.stat().st_ino
+        self.workspace.read_directory(folder)
+
+        target = self.workspace.move_entry(source.name, self.root)
+
+        self.assertEqual(target, self.root / source.name)
+        self.assertEqual(target.read_bytes(), b"original")
+        self.assertEqual(target.stat().st_ino, original_inode)
+        self.assertFalse(source.exists())
+        self.assertEqual(self.workspace.current, folder)
+
+    def test_moves_folder_with_its_contents(self):
+        source = self.root / "Документы"
+        nested = source / "Черновики"
+        nested.mkdir(parents=True)
+        (nested / "Заметки.txt").write_bytes(b"notes")
+        destination = self.root / "Архив"
+        destination.mkdir()
+
+        target = self.workspace.move_entry(source.name, destination)
+
+        self.assertEqual(target, destination / source.name)
+        self.assertEqual((target / nested.name / "Заметки.txt").read_bytes(), b"notes")
+        self.assertFalse(source.exists())
+
+    def test_move_keeps_both_entries_when_name_is_taken(self):
+        source_file = self.root / "Заметки.txt"
+        source_file.write_bytes(b"original")
+        source_folder = self.root / "Документы"
+        source_folder.mkdir()
+        (source_folder / "Вложенный.txt").touch()
+        destination = self.root / "Архив"
+        destination.mkdir()
+        existing_file = destination / source_file.name
+        existing_file.write_bytes(b"keep")
+        existing_folder = destination / source_folder.name
+        existing_folder.mkdir()
+
+        for source in (source_file, source_folder):
+            with self.subTest(name=source.name), self.assertRaises(FileExistsError):
+                self.workspace.move_entry(source.name, destination)
+
+        self.assertEqual(source_file.read_bytes(), b"original")
+        self.assertEqual(existing_file.read_bytes(), b"keep")
+        self.assertTrue((source_folder / "Вложенный.txt").is_file())
+        self.assertEqual(list(existing_folder.iterdir()), [])
+
+    def test_move_treats_same_directory_and_dangling_destination_link_as_conflicts(self):
+        source = self.root / "Заметки.txt"
+        source.touch()
+        destination = self.root / "Архив"
+        destination.mkdir()
+        link = destination / source.name
+        link.symlink_to(destination / "Несуществующий файл.txt")
+
+        for directory in (self.root, destination):
+            with self.subTest(directory=directory), self.assertRaises(FileExistsError):
+                self.workspace.move_entry(source.name, directory)
+
+        self.assertTrue(source.is_file())
+        self.assertTrue(link.is_symlink())
+
+    def test_move_rejects_external_destination_and_links_to_it(self):
+        source = self.root / "Заметки.txt"
+        source.touch()
+        outside = self.base / "Соседняя папка"
+        outside.mkdir()
+        link = self.root / "Ссылка"
+        link.symlink_to(outside, target_is_directory=True)
+
+        for destination in (outside, link):
+            with self.subTest(destination=destination), self.assertRaises(PermissionError):
+                self.workspace.move_entry(source.name, destination)
+
+        self.assertTrue(source.is_file())
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_move_rejects_moving_folder_into_itself(self):
+        source = self.root / "Документы"
+        child = source / "Черновики"
+        child.mkdir(parents=True)
+
+        for destination in (source, child):
+            with self.subTest(destination=destination), self.assertRaises(ValueError):
+                self.workspace.move_entry(source.name, destination)
+
+        self.assertEqual(list(source.iterdir()), [child])

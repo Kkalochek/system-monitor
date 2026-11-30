@@ -1,7 +1,14 @@
+from contextlib import ExitStack
+import ctypes
 from dataclasses import dataclass
+from errno import EEXIST, ENOTSUP, EXDEV
+import os
 from pathlib import Path
 from shutil import copyfileobj, rmtree
 from stat import S_ISDIR, S_ISLNK, S_ISREG
+
+
+RENAME_EXCL = 0x00000004  # macOS: отказ, если имя назначения уже занято.
 
 
 @dataclass(frozen=True)
@@ -50,6 +57,19 @@ class FileWorkspace:
         return target
 
     def copy_entry(self, name: str, destination: Path) -> Path:
+        source, target, mode = self._transfer_paths(name, destination, action="скопировать")
+        self._copy(source, target, mode)
+        return target
+
+    def move_entry(self, name: str, destination: Path) -> Path:
+        source, target, mode = self._transfer_paths(name, destination, action="переместить")
+        if not (S_ISREG(mode) or S_ISDIR(mode)):
+            raise ValueError("Выберите обычный файл или папку.")
+
+        self._move(source, target)
+        return target
+
+    def _transfer_paths(self, name: str, destination: Path, *, action: str) -> tuple[Path, Path, int]:
         source = self._entry_path(name)
         directory = self._resolve_directory(destination)
         if not directory.is_dir():
@@ -57,11 +77,40 @@ class FileWorkspace:
 
         mode = source.lstat().st_mode
         if S_ISDIR(mode) and any(source.samefile(parent) for parent in (directory, *directory.parents)):
-            raise ValueError("Нельзя скопировать папку в неё саму или в её подпапку.")
+            raise ValueError(f"Нельзя {action} папку в неё саму или в её подпапку.")
 
-        target = directory / source.name
-        self._copy(source, target, mode)
-        return target
+        return source, directory / source.name, mode
+
+    def _move(self, source: Path, target: Path) -> None:
+        if not hasattr(os, "O_NOFOLLOW_ANY"):
+            raise OSError("Безопасное перемещение недоступно в этой версии Python или macOS.")
+
+        rename = ctypes.CDLL(None, use_errno=True).renameatx_np
+        rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+        rename.restype = ctypes.c_int
+
+        # Открываем обе папки от выбранного корня и запрещаем переход по ссылкам.
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW_ANY
+        with ExitStack() as directories:
+            root_fd = os.open(self.root, flags)
+            directories.callback(os.close, root_fd)
+            source_fd = os.open(source.parent.relative_to(self.root), flags, dir_fd=root_fd)
+            directories.callback(os.close, source_fd)
+            target_fd = os.open(target.parent.relative_to(self.root), flags, dir_fd=root_fd)
+            directories.callback(os.close, target_fd)
+
+            if os.path.samestat(os.fstat(source_fd), os.fstat(target_fd)):
+                raise FileExistsError(EEXIST, os.strerror(EEXIST), target)
+
+            if rename(source_fd, os.fsencode(source.name), target_fd, os.fsencode(target.name), RENAME_EXCL) == 0:
+                return
+            error = ctypes.get_errno()
+
+        if error == EXDEV:
+            raise OSError("Перемещение доступно внутри одного тома.")
+        if error == ENOTSUP:
+            raise OSError("Этот том не поддерживает перемещение с защитой от перезаписи.")
+        raise OSError(error, os.strerror(error), source, None, target)
 
     def _copy(self, source: Path, target: Path, mode: int) -> None:
         if S_ISDIR(mode):
