@@ -24,41 +24,34 @@ class ReportTests(TestCase):
             disks=(Disk("/test", "test-disk", 1000, 900, 100, 90),),
         )
 
-    def test_report_contains_metrics_disks_and_running_processes(self):
+    def test_saves_report_with_metrics_disks_and_processes(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "отчёт.html"
-            save_report(path, self.snapshot, [Process(42, "test-process", 1024)])
+            processes = [Process(42, "test-process", 1024), Process(43, "<test & process>", None)]
+            save_report(path, self.snapshot, processes)
             html = path.read_text(encoding="utf-8")
         for value in ("Test CPU", "42.5 %", "50.0 %", "test-disk", "90.0 %", "test-process", "1.0 КиБ"):
             with self.subTest(value=value):
                 self.assertIn(value, html)
-
-    def test_report_escapes_names_as_plain_text(self):
-        html = render_report(self.snapshot, [Process(42, "<test & process>", None)])
         self.assertIn("&lt;test &amp; process&gt;", html)
         self.assertNotIn("<test & process>", html)
         self.assertIn("Недоступно", html)
-
-    def test_no_processes_produces_message(self):
         self.assertIn("Нет доступных данных", render_report(self.snapshot, []))
 
-    def test_invalid_extension_does_not_create_file(self):
+    def test_failed_saves_preserve_destination_and_leave_no_files(self):
         with TemporaryDirectory() as directory:
-            path = Path(directory) / "report.txt"
-            with self.assertRaisesRegex(ValueError, r"расширение \.html"):
-                save_report(path, self.snapshot, [])
-            self.assertFalse(path.exists())
+            root = Path(directory)
+            existing = root / "directory.html"
+            existing.mkdir()
 
-    def test_missing_output_folder_produces_error(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "missing" / "report.html"
-            with self.assertRaises(FileNotFoundError):
-                save_report(path, self.snapshot, [])
+            with self.subTest(path="report.txt"), self.assertRaisesRegex(ValueError, r"расширение \.html"):
+                save_report(root / "report.txt", self.snapshot, [])
 
-    def test_failed_write_preserves_destination_and_removes_temporary_file(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "directory.html"
-            path.mkdir()
-            with self.assertRaises(OSError):
-                save_report(path, self.snapshot, [])
-            self.assertEqual(list(Path(directory).iterdir()), [path])
+            with self.subTest(path="missing/report.html"), self.assertRaises(FileNotFoundError):
+                save_report(root / "missing" / "report.html", self.snapshot, [])
+
+            with self.subTest(path=existing.name), self.assertRaises(OSError):
+                save_report(existing, self.snapshot, [])
+
+            self.assertTrue(existing.is_dir())
+            self.assertEqual(list(root.iterdir()), [existing])
