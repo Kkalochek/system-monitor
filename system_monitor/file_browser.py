@@ -40,22 +40,28 @@ class FileBrowser(ttk.Frame):
 
         actions = ttk.Frame(self)
         actions.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        creation_actions = ttk.Frame(actions)
+        creation_actions.pack(anchor="w", pady=(0, 5))
         self.create_file_button = ttk.Button(
-            actions, text="Создать файл", state="disabled",
+            creation_actions, text="Создать файл", state="disabled",
             command=lambda: self.create_entry("Создать файл", FileWorkspace.create_file),
         )
         self.create_file_button.pack(side="left")
         self.create_directory_button = ttk.Button(
-            actions, text="Создать папку", state="disabled",
+            creation_actions, text="Создать папку", state="disabled",
             command=lambda: self.create_entry("Создать папку", FileWorkspace.create_directory),
         )
         self.create_directory_button.pack(side="left", padx=8)
-        self.copy_button = ttk.Button(actions, text="Копировать…", command=self.copy_entry, state="disabled")
+        entry_actions = ttk.Frame(actions)
+        entry_actions.pack(anchor="w")
+        self.copy_button = ttk.Button(entry_actions, text="Копировать…", command=self.copy_entry, state="disabled")
         self.copy_button.pack(side="left")
-        self.move_button = ttk.Button(actions, text="Переместить…", command=self.move_entry, state="disabled")
+        self.move_button = ttk.Button(entry_actions, text="Переместить…", command=self.move_entry, state="disabled")
         self.move_button.pack(side="left", padx=8)
-        self.rename_button = ttk.Button(actions, text="Переименовать…", command=self.rename_entry, state="disabled")
+        self.rename_button = ttk.Button(entry_actions, text="Переименовать…", command=self.rename_entry, state="disabled")
         self.rename_button.pack(side="left")
+        self.delete_button = ttk.Button(entry_actions, text="Удалить…", command=self.delete_entry, state="disabled")
+        self.delete_button.pack(side="left", padx=8)
 
         table_frame = ttk.Frame(self)
         table_frame.grid(row=3, column=0, sticky="nsew")
@@ -115,7 +121,7 @@ class FileBrowser(ttk.Frame):
     def update_selection_buttons(self, _event=None):
         entry = self.selected_entry()
         enabled = entry is not None and entry.kind in {"file", "directory"}
-        for button in (self.copy_button, self.move_button, self.rename_button):
+        for button in (self.copy_button, self.move_button, self.rename_button, self.delete_button):
             button.configure(state="normal" if enabled else "disabled")
 
     def copy_entry(self):
@@ -189,6 +195,41 @@ class FileBrowser(ttk.Frame):
 
         self.refresh()
         self.status.set(f"Объект «{entry.name}» переименован в «{renamed.name}».")
+
+    def delete_entry(self):
+        workspace = self.workspace
+        entry = self.selected_entry()
+        if workspace is None or entry is None or entry.kind not in {"file", "directory"}:
+            return
+
+        parent = self.winfo_toplevel()
+        title = "Не удалось удалить"
+        try:
+            deleted = workspace.delete_entry(entry.name, self.confirm_delete)
+        except FileNotFoundError:
+            messagebox.showerror(title, "Объект или текущая папка больше недоступны.", parent=parent)
+            return
+        except PermissionError as error:
+            detail = "Недостаточно прав для удаления." if error.errno else str(error)
+            messagebox.showerror(title, detail, parent=parent)
+            return
+        except (ValueError, OSError, RuntimeError) as error:
+            messagebox.showerror(title, str(error), parent=parent)
+            return
+
+        if deleted:
+            self.refresh()
+            self.status.set(f"Объект «{entry.name}» удалён.")
+
+    def confirm_delete(self, target: Path, is_directory: bool) -> bool:
+        question = (
+            f"Удалить папку «{target.name}» со всем её содержимым?"
+            if is_directory else f"Удалить файл «{target.name}»?"
+        )
+        return messagebox.askyesno(
+            "Подтверждение удаления", question, detail=f"{target}\nУдаление необратимо.",
+            default=messagebox.NO, parent=self.winfo_toplevel(),
+        )
 
     def create_entry(self, title: str, create: Callable[[FileWorkspace, str], Path]):
         workspace = self.workspace

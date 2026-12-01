@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock
 
 from system_monitor.files import FileEntry, FileWorkspace
 
@@ -54,6 +55,10 @@ class FileWorkspaceTests(unittest.TestCase):
                     create(name)
             with self.subTest(operation="rename", name=name), self.assertRaises(ValueError):
                 self.workspace.rename_entry(notes.name, name)
+            confirmation = Mock(return_value=True)
+            with self.subTest(operation="delete", name=name), self.assertRaises(ValueError):
+                self.workspace.delete_entry(name, confirmation)
+            confirmation.assert_not_called()
         self.assertEqual(self.workspace.read_directory(), entries)
         self.assertFalse((self.base / "Вне папки").exists())
 
@@ -104,7 +109,7 @@ class FileWorkspaceTests(unittest.TestCase):
         self.assertEqual(outside_file.read_bytes(), b"private")
 
     @unittest.skipUnless(MOVE_SUPPORTED, "Требуется поддержка смены имени или пути в macOS")
-    def test_moves_and_renames_files_and_directories(self):
+    def test_moves_renames_and_deletes_files_and_directories(self):
         documents = self.root / "Документы"
         nested = documents / "Черновики"
         nested.mkdir(parents=True)
@@ -146,6 +151,42 @@ class FileWorkspaceTests(unittest.TestCase):
         self.assertFalse(moved_directory.exists())
         self.assertEqual((renamed_directory / nested.name / "Черновик.txt").read_bytes(), b"draft")
         self.assertEqual(self.workspace.current, archive)
+
+        outside = self.base / "Отдельная папка"
+        outside.mkdir()
+        outside_file = outside / "Личный файл.txt"
+        outside_file.write_bytes(b"keep")
+        (renamed_directory / "Ссылка").symlink_to(outside, target_is_directory=True)
+
+        confirmation = Mock(return_value=False)
+        self.assertFalse(self.workspace.delete_entry(renamed_directory.name, confirmation))
+        confirmation.assert_called_once_with(renamed_directory, True)
+        self.assertTrue((renamed_directory / nested.name / "Черновик.txt").is_file())
+
+        confirmation = Mock(return_value=True)
+        self.assertTrue(self.workspace.delete_entry(renamed_directory.name, confirmation))
+        confirmation.assert_called_once_with(renamed_directory, True)
+        self.assertFalse(renamed_directory.exists())
+        self.assertEqual(outside_file.read_bytes(), b"keep")
+
+        self.workspace.read_directory(self.root)
+        original_location = lowercase_file.with_name("Сохранённый оригинал.txt")
+
+        def replace_before_confirm(target, _is_directory):
+            target.rename(original_location)
+            target.write_bytes(b"replacement")
+            return True
+
+        with self.assertRaisesRegex(ValueError, "изменился во время подтверждения"):
+            self.workspace.delete_entry(lowercase_file.name, replace_before_confirm)
+        self.assertEqual(original_location.read_bytes(), b"original")
+        self.assertEqual(lowercase_file.read_bytes(), b"replacement")
+
+        confirmation.reset_mock()
+        self.assertTrue(self.workspace.delete_entry(lowercase_file.name, confirmation))
+        confirmation.assert_called_once_with(lowercase_file, False)
+        self.assertFalse(lowercase_file.exists())
+        self.assertEqual(original_location.read_bytes(), b"original")
 
     def test_existing_names_are_preserved_on_conflict(self):
         notes = self.root / "Заметки.txt"
@@ -226,6 +267,10 @@ class FileWorkspaceTests(unittest.TestCase):
         self.assertEqual(list(nested.iterdir()), [])
         with self.assertRaises(ValueError):
             self.workspace.rename_entry(link.name, "Другая ссылка")
+        confirmation = Mock(return_value=True)
+        with self.assertRaises(ValueError):
+            self.workspace.delete_entry(link.name, confirmation)
+        confirmation.assert_not_called()
         self.assertTrue(link.is_symlink())
 
         current = self.root / "Текущая папка"
@@ -239,4 +284,7 @@ class FileWorkspaceTests(unittest.TestCase):
                 create("Новый объект")
         with self.assertRaises(PermissionError):
             self.workspace.rename_entry(notes.name, "Новое имя.txt")
+        with self.assertRaises(PermissionError):
+            self.workspace.delete_entry(notes.name, confirmation)
+        confirmation.assert_not_called()
         self.assertEqual(list(outside.iterdir()), [])

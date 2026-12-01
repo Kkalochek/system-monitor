@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from contextlib import ExitStack
 import ctypes
 from dataclasses import dataclass
@@ -79,6 +80,49 @@ class FileWorkspace:
         target = source.with_name(new_name)
         self._rename_exclusive(source, target)
         return target
+
+    def delete_entry(self, name: str, confirm: Callable[[Path, bool], bool]) -> bool:
+        target = self._entry_path(name)
+        original = target.lstat()
+        is_directory = S_ISDIR(original.st_mode)
+        if not (is_directory or S_ISREG(original.st_mode)):
+            raise ValueError("Выберите обычный файл или папку.")
+        if not hasattr(os, "O_NOFOLLOW_ANY"):
+            raise OSError("Удаление с проверкой пути недоступно на этой системе.")
+        if not confirm(target, is_directory):
+            return False
+
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW_ANY
+        parent_fd = os.open(target.parent, flags)
+        try:
+            current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+            if not os.path.samestat(original, current):
+                raise ValueError("Объект изменился во время подтверждения. Обновите список и выберите его заново.")
+
+            if is_directory:
+                self._delete_directory(name, parent_fd, os.fstat(parent_fd).st_dev)
+            else:
+                os.unlink(name, dir_fd=parent_fd)
+        finally:
+            os.close(parent_fd)
+        return True
+
+    def _delete_directory(self, name: str, parent_fd: int, device: int) -> None:
+        # Относительные операции по дескриптору обходят только открытое дерево папок.
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        directory_fd = os.open(name, flags, dir_fd=parent_fd)
+        try:
+            if os.fstat(directory_fd).st_dev != device:
+                raise PermissionError("Удаление содержимого подключённого тома недоступно.")
+            with os.scandir(directory_fd) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        self._delete_directory(entry.name, directory_fd, device)
+                    else:
+                        os.unlink(entry.name, dir_fd=directory_fd)
+        finally:
+            os.close(directory_fd)
+        os.rmdir(name, dir_fd=parent_fd)
 
     def _transfer_paths(self, name: str, destination: Path, *, action: str) -> tuple[Path, Path, int]:
         source = self._entry_path(name)
