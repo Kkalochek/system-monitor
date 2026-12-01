@@ -66,7 +66,18 @@ class FileWorkspace:
         if not (S_ISREG(mode) or S_ISDIR(mode)):
             raise ValueError("Выберите обычный файл или папку.")
 
-        self._move(source, target)
+        self._rename_exclusive(source, target)
+        return target
+
+    def rename_entry(self, name: str, new_name: str) -> Path:
+        source = self._entry_path(name)
+        self._validate_name(new_name)
+        mode = source.lstat().st_mode
+        if not (S_ISREG(mode) or S_ISDIR(mode)):
+            raise ValueError("Выберите обычный файл или папку.")
+
+        target = source.with_name(new_name)
+        self._rename_exclusive(source, target)
         return target
 
     def _transfer_paths(self, name: str, destination: Path, *, action: str) -> tuple[Path, Path, int]:
@@ -81,9 +92,9 @@ class FileWorkspace:
 
         return source, directory / source.name, mode
 
-    def _move(self, source: Path, target: Path) -> None:
+    def _rename_exclusive(self, source: Path, target: Path) -> None:
         if not hasattr(os, "O_NOFOLLOW_ANY"):
-            raise OSError("Безопасное перемещение недоступно в этой версии Python или macOS.")
+            raise OSError("Смена имени или пути с защитой от перезаписи недоступна на этой системе.")
 
         rename = ctypes.CDLL(None, use_errno=True).renameatx_np
         rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
@@ -99,7 +110,7 @@ class FileWorkspace:
             target_fd = os.open(target.parent.relative_to(self.root), flags, dir_fd=root_fd)
             directories.callback(os.close, target_fd)
 
-            if os.path.samestat(os.fstat(source_fd), os.fstat(target_fd)):
+            if source.name == target.name and os.path.samestat(os.fstat(source_fd), os.fstat(target_fd)):
                 raise FileExistsError(EEXIST, os.strerror(EEXIST), target)
 
             if rename(source_fd, os.fsencode(source.name), target_fd, os.fsencode(target.name), RENAME_EXCL) == 0:
@@ -109,7 +120,7 @@ class FileWorkspace:
         if error == EXDEV:
             raise OSError("Перемещение доступно внутри одного тома.")
         if error == ENOTSUP:
-            raise OSError("Этот том не поддерживает перемещение с защитой от перезаписи.")
+            raise OSError("Этот том не поддерживает смену имени или пути с защитой от перезаписи.")
         raise OSError(error, os.strerror(error), source, None, target)
 
     def _copy(self, source: Path, target: Path, mode: int) -> None:
@@ -136,9 +147,13 @@ class FileWorkspace:
             )
 
     def _entry_path(self, name: str) -> Path:
+        self._validate_name(name)
+        return self._resolve_directory(self.current) / name
+
+    @staticmethod
+    def _validate_name(name: str) -> None:
         if not name.strip() or name in {".", ".."} or any(char in name for char in "/\\\x00"):
             raise ValueError("Введите имя файла или папки без разделителей пути.")
-        return self._resolve_directory(self.current) / name
 
     def _resolve_directory(self, directory: Path) -> Path:
         target = directory.resolve(strict=True)

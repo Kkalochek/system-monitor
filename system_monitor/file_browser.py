@@ -54,6 +54,8 @@ class FileBrowser(ttk.Frame):
         self.copy_button.pack(side="left")
         self.move_button = ttk.Button(actions, text="Переместить…", command=self.move_entry, state="disabled")
         self.move_button.pack(side="left", padx=8)
+        self.rename_button = ttk.Button(actions, text="Переименовать…", command=self.rename_entry, state="disabled")
+        self.rename_button.pack(side="left")
 
         table_frame = ttk.Frame(self)
         table_frame.grid(row=3, column=0, sticky="nsew")
@@ -64,7 +66,7 @@ class FileBrowser(ttk.Frame):
         self.table.column("type", width=165, stretch=False)
         self.table.bind("<Double-1>", self.open_clicked_entry)
         self.table.bind("<Return>", lambda _event: self.open_entry(self.table.focus()))
-        self.table.bind("<<TreeviewSelect>>", self.update_transfer_buttons)
+        self.table.bind("<<TreeviewSelect>>", self.update_selection_buttons)
         scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
         self.table.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
@@ -104,16 +106,16 @@ class FileBrowser(ttk.Frame):
         self.refresh_button.configure(state="normal")
         self.create_file_button.configure(state="normal")
         self.create_directory_button.configure(state="normal")
-        self.update_transfer_buttons()
+        self.update_selection_buttons()
 
     def selected_entry(self) -> FileEntry | None:
         selection = self.table.selection()
         return self.entries.get(selection[0]) if selection else None
 
-    def update_transfer_buttons(self, _event=None):
+    def update_selection_buttons(self, _event=None):
         entry = self.selected_entry()
         enabled = entry is not None and entry.kind in {"file", "directory"}
-        for button in (self.copy_button, self.move_button):
+        for button in (self.copy_button, self.move_button, self.rename_button):
             button.configure(state="normal" if enabled else "disabled")
 
     def copy_entry(self):
@@ -156,6 +158,37 @@ class FileBrowser(ttk.Frame):
 
         self.show_directory(workspace, target.parent)
         self.status.set(f"Объект «{target.name}» {result}.")
+
+    def rename_entry(self):
+        workspace = self.workspace
+        entry = self.selected_entry()
+        if workspace is None or entry is None or entry.kind not in {"file", "directory"}:
+            return
+
+        parent = self.winfo_toplevel()
+        name = simpledialog.askstring("Переименовать", "Введите новое имя", initialvalue=entry.name, parent=parent)
+        if name is None or name == entry.name:
+            return
+
+        title = "Не удалось переименовать"
+        try:
+            renamed = workspace.rename_entry(entry.name, name)
+        except FileExistsError:
+            messagebox.showerror(title, f"Имя «{name}» уже занято в текущей папке.", parent=parent)
+            return
+        except FileNotFoundError:
+            messagebox.showerror(title, "Исходный объект или текущая папка больше недоступны.", parent=parent)
+            return
+        except PermissionError as error:
+            detail = "Недостаточно прав для переименования." if error.errno else str(error)
+            messagebox.showerror(title, detail, parent=parent)
+            return
+        except (ValueError, OSError, RuntimeError) as error:
+            messagebox.showerror(title, str(error), parent=parent)
+            return
+
+        self.refresh()
+        self.status.set(f"Объект «{entry.name}» переименован в «{renamed.name}».")
 
     def create_entry(self, title: str, create: Callable[[FileWorkspace, str], Path]):
         workspace = self.workspace

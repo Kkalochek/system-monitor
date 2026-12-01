@@ -47,10 +47,13 @@ class FileWorkspaceTests(unittest.TestCase):
         entries = [FileEntry(notes.name, "file")]
         self.assertEqual(self.workspace.read_directory(), entries)
 
-        for create in (self.workspace.create_file, self.workspace.create_directory):
-            for name in ("", "  ", ".", "..", "../Вне папки", "folder/file", "folder\\file", "a\x00b"):
+        invalid_names = ("", "  ", ".", "..", "../Вне папки", "folder/file", "folder\\file", "a\x00b")
+        for name in invalid_names:
+            for create in (self.workspace.create_file, self.workspace.create_directory):
                 with self.subTest(operation=create.__name__, name=name), self.assertRaises(ValueError):
                     create(name)
+            with self.subTest(operation="rename", name=name), self.assertRaises(ValueError):
+                self.workspace.rename_entry(notes.name, name)
         self.assertEqual(self.workspace.read_directory(), entries)
         self.assertFalse((self.base / "Вне папки").exists())
 
@@ -100,8 +103,8 @@ class FileWorkspaceTests(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertEqual(outside_file.read_bytes(), b"private")
 
-    @unittest.skipUnless(MOVE_SUPPORTED, "Требуется поддержка перемещения в macOS")
-    def test_moves_file_and_directory_with_their_contents(self):
+    @unittest.skipUnless(MOVE_SUPPORTED, "Требуется поддержка смены имени или пути в macOS")
+    def test_moves_and_renames_files_and_directories(self):
         documents = self.root / "Документы"
         nested = documents / "Черновики"
         nested.mkdir(parents=True)
@@ -125,6 +128,24 @@ class FileWorkspaceTests(unittest.TestCase):
         self.assertEqual(moved_directory, archive / documents.name)
         self.assertEqual((moved_directory / nested.name / "Черновик.txt").read_bytes(), b"draft")
         self.assertFalse(documents.exists())
+
+        renamed_file = self.workspace.rename_entry(moved_file.name, "Готово.txt")
+        self.assertEqual(renamed_file, self.root / "Готово.txt")
+        self.assertEqual(renamed_file.read_bytes(), b"original")
+        self.assertFalse(moved_file.exists())
+        with self.assertRaises(FileExistsError):
+            self.workspace.rename_entry(renamed_file.name, renamed_file.name)
+
+        lowercase_file = self.workspace.rename_entry(renamed_file.name, "готово.txt")
+        self.assertIn(FileEntry(lowercase_file.name, "file"), self.workspace.read_directory())
+        self.assertEqual(lowercase_file.stat().st_ino, original_inode)
+
+        self.workspace.read_directory(archive)
+        renamed_directory = self.workspace.rename_entry(moved_directory.name, "Материалы")
+        self.assertEqual(renamed_directory, archive / "Материалы")
+        self.assertFalse(moved_directory.exists())
+        self.assertEqual((renamed_directory / nested.name / "Черновик.txt").read_bytes(), b"draft")
+        self.assertEqual(self.workspace.current, archive)
 
     def test_existing_names_are_preserved_on_conflict(self):
         notes = self.root / "Заметки.txt"
@@ -150,6 +171,11 @@ class FileWorkspaceTests(unittest.TestCase):
             for entry in (existing_file, existing_directory, dangling_link):
                 with self.subTest(operation=create.__name__, name=entry.name), self.assertRaises(FileExistsError):
                     create(entry.name)
+
+        if MOVE_SUPPORTED:
+            for source, target in ((existing_file, dangling_link), (existing_directory, existing_file)):
+                with self.subTest(operation="rename", target=target.name), self.assertRaises(FileExistsError):
+                    self.workspace.rename_entry(source.name, target.name)
 
         self.workspace.read_directory(self.root)
         transfers = [self.workspace.copy_entry]
@@ -198,6 +224,9 @@ class FileWorkspaceTests(unittest.TestCase):
         self.assertTrue(notes.is_file())
         self.assertEqual(list(documents.iterdir()), [nested])
         self.assertEqual(list(nested.iterdir()), [])
+        with self.assertRaises(ValueError):
+            self.workspace.rename_entry(link.name, "Другая ссылка")
+        self.assertTrue(link.is_symlink())
 
         current = self.root / "Текущая папка"
         current.mkdir()
@@ -208,4 +237,6 @@ class FileWorkspaceTests(unittest.TestCase):
         for create in (self.workspace.create_file, self.workspace.create_directory):
             with self.subTest(operation=create.__name__), self.assertRaises(PermissionError):
                 create("Новый объект")
+        with self.assertRaises(PermissionError):
+            self.workspace.rename_entry(notes.name, "Новое имя.txt")
         self.assertEqual(list(outside.iterdir()), [])
