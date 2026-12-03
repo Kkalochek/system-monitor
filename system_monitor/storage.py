@@ -59,6 +59,8 @@ class Database:
                     cpu_usage REAL NOT NULL,
                     memory_usage REAL NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS idx_metrics_recorded_at
+                    ON resource_metrics (recorded_at DESC, id DESC);
                 CREATE TABLE IF NOT EXISTS events (
                     id INTEGER PRIMARY KEY,
                     created_at TEXT NOT NULL,
