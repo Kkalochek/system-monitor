@@ -1,0 +1,21 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="10dp"
+    android:background="@drawable/panel"
+    android:orientation="vertical"
+    android:padding="14dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <TextView style="@style/MetricLabel" android:layout_width="0dp"
+            android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginBottom="0dp" android:text="Загрузка процессора" />
+        <TextView android:id="@+id/cpu_value" style="@style/MetricValue"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="—" />
+    </LinearLayout>
+    <ProgressBar android:id="@+id/cpu_bar" style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent" android:layout_height="10dp"
+        android:layout_marginTop="8dp" android:max="100"
+        android:progressBackgroundTint="#D7E5E5" android:progressTint="#087E75" />
+</LinearLayout>

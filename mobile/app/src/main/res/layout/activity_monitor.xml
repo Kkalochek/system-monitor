@@ -1,0 +1,120 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F1F6F5"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#152B43"
+        android:orientation="vertical"
+        android:paddingHorizontal="22dp"
+        android:paddingTop="17dp"
+        android:paddingBottom="22dp">
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="System Monitor"
+            android:textColor="#90CFCB"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/screen_title"
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Мониторинг" />
+    </LinearLayout>
+
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <ScrollView
+            android:id="@+id/monitor_page"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/panel"
+                    android:orientation="vertical"
+                    android:padding="16dp"
+                    android:layout_marginBottom="12dp">
+                    <TextView android:id="@+id/computer" style="@style/MetricValue"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:text="Компьютер" />
+                    <TextView android:id="@+id/connection" android:layout_width="match_parent"
+                        android:layout_height="wrap_content" android:layout_marginTop="4dp"
+                        android:text="Укажите адрес в настройках." android:textColor="#47616A" />
+                </LinearLayout>
+
+                <include layout="@layout/metric_cpu" />
+                <include layout="@layout/metric_memory" />
+                <include layout="@layout/metric_disk" />
+
+                <TextView android:id="@+id/updated" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_marginTop="4dp"
+                    android:layout_marginBottom="6dp" android:textColor="#47616A" />
+                <Button android:id="@+id/refresh" style="@style/ActionButton"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="Обновить" />
+            </LinearLayout>
+        </ScrollView>
+
+        <ScrollView
+            android:id="@+id/settings_page"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="18dp">
+                <TextView style="@style/MetricLabel" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:labelFor="@id/host"
+                    android:text="IP-адрес или имя компьютера" />
+                <EditText android:id="@+id/host" style="@style/FormField"
+                    android:hint="Например, 192.168.1.10" android:inputType="textUri" android:singleLine="true" />
+                <TextView style="@style/MetricLabel" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:labelFor="@id/port" android:text="Порт" />
+                <EditText android:id="@+id/port" style="@style/FormField"
+                    android:inputType="number" android:singleLine="true" />
+                <TextView style="@style/MetricLabel" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:labelFor="@id/interval"
+                    android:text="Интервал обновления, с" />
+                <EditText android:id="@+id/interval" style="@style/FormField"
+                    android:inputType="number" android:singleLine="true" />
+                <Button android:id="@+id/test_connection" style="@style/ActionButton"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="Проверить подключение" />
+                <TextView android:id="@+id/settings_feedback" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_marginVertical="7dp"
+                    android:textColor="#47616A" />
+                <Button android:id="@+id/save" style="@style/ActionButton"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="Сохранить настройки" />
+            </LinearLayout>
+        </ScrollView>
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#E6EEED"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="4dp">
+        <Button android:id="@+id/nav_monitor" style="@style/NavButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginEnd="5dp" android:text="Мониторинг" />
+        <Button android:id="@+id/nav_settings" style="@style/NavButton"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginStart="5dp" android:text="Настройки" />
+    </LinearLayout>
+</LinearLayout>
