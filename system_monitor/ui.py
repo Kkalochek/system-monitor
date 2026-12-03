@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import psutil
 
+from system_monitor.api import StatusServer, local_addresses, status_payload
 from system_monitor.file_browser import FileBrowser
 from system_monitor.history_browser import HistoryBrowser
 from system_monitor.metrics import Monitor, Snapshot, format_bytes, get_processes
@@ -95,6 +96,8 @@ class MonitorWindow:
         self.storage_error = ""
         self.monitor: Monitor | None = None
         self.snapshot: Snapshot | None = None
+        self.api_payload: dict | None = None
+        self.api_server: StatusServer | None = None
         self.sample_job = None
         self.report_job = None
         self.sample_timer = None
@@ -117,6 +120,7 @@ class MonitorWindow:
         if self.settings.workspace is not None and self.settings.workspace.is_dir():
             self.file_browser.set_workspace(self.settings.workspace)
         self.start_sample()
+        self.configure_api()
 
     def build(self):
         style = ttk.Style(self.root)
@@ -235,6 +239,7 @@ class MonitorWindow:
             return
 
         refresh_changed = settings.refresh_seconds != self.settings.refresh_seconds
+        api_changed = (settings.api_port, settings.share_on_lan) != (self.settings.api_port, self.settings.share_on_lan)
         self.settings = settings
         self.interval.set(str(settings.refresh_seconds))
         current_root = self.file_browser.workspace.root if self.file_browser.workspace else None
@@ -246,6 +251,23 @@ class MonitorWindow:
         if refresh_changed and self.sample_timer is not None:
             self.root.after_cancel(self.sample_timer)
             self.start_sample()
+        if api_changed or self.api_server is None:
+            self.configure_api()
+
+    def configure_api(self):
+        if self.api_server is not None:
+            self.api_server.close()
+            self.api_server = None
+        try:
+            self.api_server = StatusServer(lambda: self.api_payload, self.settings.api_port, self.settings.share_on_lan)
+        except OSError as error:
+            status = f"API не запущен. {error}"
+        else:
+            addresses = local_addresses() if self.settings.share_on_lan else ["127.0.0.1"]
+            urls = ", ".join(f"http://{address}:{self.api_server.port}" for address in addresses)
+            status = f"API доступен по адресу {urls}." if urls else "API запущен. IP-адрес локальной сети пока не найден."
+        if self.history_browser is not None:
+            self.history_browser.api_status.set(status)
 
     def metric_card(self, page, column, title, value, detail, color):
         card = tk.Frame(page, background=SURFACE, padx=18, pady=10)
@@ -329,6 +351,7 @@ class MonitorWindow:
 
     def update_disk(self, _event=None):
         disk = next((disk for disk in self.snapshot.disks if disk.mount == self.disk.get()), None)
+        self.api_payload = status_payload(self.snapshot, disk)
         if disk is None:
             self.disk_info.set("Сведения о накопителях недоступны")
             self.disk_target = 0
@@ -386,6 +409,8 @@ class MonitorWindow:
         messagebox.showinfo("Отчёт сохранён", str(path), parent=self.root)
 
     def close(self):
+        if self.api_server is not None:
+            self.api_server.close()
         self.process_browser.worker.close()
         if self.history_browser is not None:
             self.history_browser.worker.close()
