@@ -1,0 +1,16 @@
+> system_monitor/files.py(114)rename_entry()
+-> source = self._entry_path(name)
+(Pdb) p (name, new_name)
+('Заметки.txt', 'Готово.txt')
+(Pdb) n
+> system_monitor/files.py(115)rename_entry()
+-> self._validate_name(new_name)
+(Pdb) p source.name
+'Заметки.txt'
+(Pdb) where
+  Python/bdb.py(670)runcall()
+-> res = func(*args, **kwds)
+> system_monitor/files.py(115)rename_entry()
+-> self._validate_name(new_name)
+(Pdb) continue
+Результат: FileExistsError

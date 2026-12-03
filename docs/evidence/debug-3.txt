@@ -1,0 +1,19 @@
+> system_monitor/api.py(15)status_payload()
+-> "computerName": snapshot.computer,
+(Pdb) p snapshot.cpu_percent
+37.5
+(Pdb) p disk.percent
+19.0
+(Pdb) n
+> system_monitor/api.py(16)status_payload()
+-> "timestamp": snapshot.collected_at.astimezone(timezone.utc).isoformat(),
+(Pdb) where
+  Python/bdb.py(670)runcall()
+-> res = func(*args, **kwds)
+> system_monitor/api.py(16)status_payload()
+-> "timestamp": snapshot.collected_at.astimezone(timezone.utc).isoformat(),
+(Pdb) continue
+> system_monitor/api.py(14)status_payload()
+-> return {
+(Pdb) continue
+Результат: проценты ЦП и диска переданы в JSON.

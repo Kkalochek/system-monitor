@@ -1,0 +1,20 @@
+{
+  "computerName": "Учебный Mac",
+  "timestamp": "2026-12-03T13:55:05.818487+00:00",
+  "cpu": {
+    "model": "Apple M1",
+    "logicalCores": 8,
+    "usagePercent": 34.7
+  },
+  "memory": {
+    "totalBytes": 8589934592,
+    "usedBytes": 7033716736,
+    "usagePercent": 81.9
+  },
+  "disk": {
+    "name": "/",
+    "totalBytes": 245107195904,
+    "freeBytes": 114035089408,
+    "usagePercent": 10.8
+  }
+}

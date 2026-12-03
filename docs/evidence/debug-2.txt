@@ -1,0 +1,16 @@
+> system_monitor/processes.py(47)stop()
+-> child = self.children.get(pid)
+(Pdb) p pid
+48037
+(Pdb) n
+> system_monitor/processes.py(48)stop()
+-> if child is None:
+(Pdb) p child is None
+True
+(Pdb) where
+  Python/bdb.py(670)runcall()
+-> res = func(*args, **kwds)
+> system_monitor/processes.py(48)stop()
+-> if child is None:
+(Pdb) continue
+Результат: PermissionError
