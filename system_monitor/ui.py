@@ -9,6 +9,7 @@ import psutil
 
 from system_monitor.file_browser import FileBrowser
 from system_monitor.metrics import Monitor, Snapshot, format_bytes, get_processes
+from system_monitor.process_browser import ProcessBrowser
 from system_monitor.report import save_report
 
 
@@ -124,6 +125,9 @@ class MonitorWindow:
         page = tk.Frame(notebook, background=BACKGROUND, padx=24, pady=18)
         notebook.add(page, text="Мониторинг")
         notebook.add(FileBrowser(notebook), text="Файлы")
+        self.process_browser = ProcessBrowser(notebook)
+        notebook.add(self.process_browser, text="Процессы")
+        notebook.bind("<<NotebookTabChanged>>", self.update_active_tab)
         page.columnconfigure((0, 1), weight=1, uniform="half")
         page.rowconfigure(2, weight=1)
 
@@ -187,6 +191,10 @@ class MonitorWindow:
                 footer, textvariable=variable, background=BACKGROUND, foreground=MUTED,
                 font=(FONT, 10), anchor="w",
             ).pack(fill="x")
+
+    def update_active_tab(self, event):
+        if event.widget.select() == str(self.process_browser):
+            self.process_browser.refresh()
 
     def metric_card(self, page, column, title, value, detail, color):
         card = tk.Frame(page, background=SURFACE, padx=18, pady=10)
@@ -315,5 +323,6 @@ class MonitorWindow:
         messagebox.showinfo("Отчёт сохранён", str(path), parent=self.root)
 
     def close(self):
+        self.process_browser.worker.close()
         self.executor.shutdown(wait=False, cancel_futures=True)
         self.root.destroy()

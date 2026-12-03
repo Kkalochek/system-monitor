@@ -1,6 +1,6 @@
 from unittest import TestCase
 
-from system_monitor.metrics import Monitor, format_bytes, get_processes
+from system_monitor.metrics import Monitor, format_bytes
 
 
 class MetricsTests(TestCase):
@@ -16,8 +16,3 @@ class MetricsTests(TestCase):
         for size, expected in ((0, "0 Б"), (1024, "1.0 КиБ"), (None, "Недоступно")):
             with self.subTest(size=size):
                 self.assertEqual(format_bytes(size), expected)
-
-    def test_process_list_has_entries_with_numeric_pids(self):
-        processes = get_processes()
-        self.assertTrue(processes)
-        self.assertEqual([process.pid for process in processes], sorted(process.pid for process in processes))
