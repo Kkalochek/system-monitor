@@ -26,6 +26,7 @@ MUTED = "#496461"
 LINE = "#dce7e1"
 TEAL = "#176b59"
 BLUE = "#315c94"
+NAVY = "#172f46"
 FONT = "Helvetica"
 
 
@@ -83,8 +84,8 @@ class MonitorWindow:
     def __init__(self, root: tk.Tk, database: Database | None = None):
         self.root = root
         self.root.title("System Monitor")
-        self.root.geometry("920x680")
-        self.root.minsize(780, 615)
+        self.root.geometry("1080x700")
+        self.root.minsize(930, 615)
         self.root.configure(background=BACKGROUND)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -127,6 +128,19 @@ class MonitorWindow:
         style.theme_use("clam")
         style.configure("TButton", padding=(10, 7))
         style.configure("TCombobox", padding=4)
+        style.layout("Pages.TNotebook.Tab", [])
+        style.configure("Pages.TNotebook", borderwidth=0)
+        style.configure(
+            "Navigation.TButton", background=NAVY, foreground="#e5eef4", borderwidth=0,
+            anchor="w", padding=(11, 11),
+        )
+        style.map("Navigation.TButton", background=[("active", "#26465c")])
+        style.configure(
+            "Current.Navigation.TButton", background=TEAL, foreground="#ffffff",
+        )
+        style.map("Current.Navigation.TButton", background=[("active", "#215f55")])
+        style.configure("Treeview", rowheight=27, background=SURFACE, fieldbackground=SURFACE, foreground=INK)
+        style.map("Treeview", background=[("selected", "#d2ece8")], foreground=[("selected", INK)])
         style.configure(
             "Disk.Horizontal.TProgressbar",
             troughcolor="#e5eee9",
@@ -136,8 +150,11 @@ class MonitorWindow:
             bordercolor="#e5eee9",
             thickness=12,
         )
-        notebook = ttk.Notebook(self.root)
-        notebook.pack(fill="both", expand=True)
+        self.root.columnconfigure(1, weight=1)
+        self.root.rowconfigure(0, weight=1)
+        notebook = ttk.Notebook(self.root, style="Pages.TNotebook")
+        notebook.grid(row=0, column=1, sticky="nsew")
+        self.notebook = notebook
         page = tk.Frame(notebook, background=BACKGROUND, padx=24, pady=18)
         notebook.add(page, text="Мониторинг")
         self.file_browser = FileBrowser(notebook, self.save_workspace, self.record_event)
@@ -147,23 +164,25 @@ class MonitorWindow:
         if self.database is not None:
             self.history_browser = HistoryBrowser(notebook, self.database, self.settings, self.apply_settings)
             notebook.add(self.history_browser, text="История и настройки")
+        self.build_navigation(notebook)
         notebook.bind("<<NotebookTabChanged>>", self.update_active_tab)
         page.columnconfigure((0, 1), weight=1, uniform="half")
         page.rowconfigure(2, weight=1)
 
         header = tk.Frame(page, background=BACKGROUND)
         header.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 16))
+        header.columnconfigure(0, weight=1)
         tk.Label(
-            header, text="System Monitor", background=BACKGROUND, foreground=INK,
+            header, text="Мониторинг системы", background=BACKGROUND, foreground=INK,
             font=(FONT, 26, "bold"), anchor="w",
-        ).pack(anchor="w")
+        ).grid(row=0, column=0, sticky="w")
         tk.Label(
             header, textvariable=self.computer, background=BACKGROUND, foreground=MUTED,
             font=(FONT, 11), anchor="w",
-        ).pack(anchor="w")
+        ).grid(row=1, column=0, columnspan=2, sticky="w")
 
         toolbar = tk.Frame(header, background=BACKGROUND)
-        toolbar.place(relx=1, rely=0.4, anchor="e")
+        toolbar.grid(row=0, column=1, sticky="e")
         tk.Label(
             toolbar, text="Обновление, с", background=BACKGROUND, foreground=MUTED,
             font=(FONT, 10),
@@ -212,8 +231,29 @@ class MonitorWindow:
                 font=(FONT, 10), anchor="w",
             ).pack(fill="x")
 
+    def build_navigation(self, notebook):
+        sidebar = tk.Frame(self.root, background=NAVY, padx=11, pady=18, width=172)
+        sidebar.grid(row=0, column=0, sticky="ns")
+        sidebar.grid_propagate(False)
+        sidebar.columnconfigure(0, weight=1)
+        tk.Label(
+            sidebar, text="System Monitor", background=NAVY, foreground="#ffffff", font=(FONT, 15, "bold"),
+        ).grid(row=0, column=0, sticky="w", padx=8, pady=(4, 17))
+
+        self.navigation = {}
+        for row, tab in enumerate(notebook.tabs(), start=1):
+            label = notebook.tab(tab, "text")
+            if self.history_browser is not None and tab == str(self.history_browser):
+                label = "История\nи настройки"
+            button = ttk.Button(sidebar, text=label, command=lambda target=tab: notebook.select(target))
+            button.grid(row=row, column=0, sticky="ew", pady=(0, 5))
+            button.configure(style="Current.Navigation.TButton" if tab == notebook.select() else "Navigation.TButton")
+            self.navigation[tab] = button
+
     def update_active_tab(self, event):
         selected = event.widget.select()
+        for tab, button in self.navigation.items():
+            button.configure(style="Current.Navigation.TButton" if tab == selected else "Navigation.TButton")
         if selected == str(self.process_browser):
             self.process_browser.refresh()
         elif self.history_browser is not None and selected == str(self.history_browser):
