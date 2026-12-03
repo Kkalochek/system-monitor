@@ -6,7 +6,7 @@ from errno import EEXIST, ENOTSUP, EXDEV
 import os
 from pathlib import Path
 from shutil import copyfileobj, rmtree
-from stat import S_ISDIR, S_ISLNK, S_ISREG
+from stat import S_IMODE, S_ISDIR, S_ISLNK, S_ISREG, S_IWUSR
 
 
 RENAME_EXCL = 0x00000004  # macOS: отказ, если имя назначения уже занято.
@@ -16,6 +16,16 @@ RENAME_EXCL = 0x00000004  # macOS: отказ, если имя назначен�
 class FileEntry:
     name: str
     kind: str
+
+
+@dataclass(frozen=True)
+class FileProperties:
+    path: Path
+    metadata: os.stat_result
+
+    @property
+    def read_only(self) -> bool:
+        return (self.metadata.st_mode & S_IWUSR) == 0
 
 
 class FileWorkspace:
@@ -45,6 +55,36 @@ class FileWorkspace:
         entries.sort(key=lambda entry: (entry.kind != "directory", entry.name.casefold(), entry.name))
         self.current = target
         return entries
+
+    def file_properties(self, name: str) -> FileProperties:
+        target = self._entry_path(name)
+        metadata = target.lstat()
+        if not S_ISREG(metadata.st_mode):
+            raise ValueError("Выберите обычный файл.")
+        return FileProperties(target, metadata)
+
+    def set_read_only(self, properties: FileProperties, enabled: bool) -> None:
+        target = self._entry_path(properties.path.name)
+        if target != properties.path:
+            raise ValueError("Текущая папка изменилась. Откройте свойства файла заново.")
+        if not hasattr(os, "O_NOFOLLOW_ANY"):
+            raise OSError("Изменение прав с проверкой пути недоступно на этой системе.")
+
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW_ANY
+        parent_fd = os.open(target.parent, flags)
+        try:
+            current = os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False)
+            if not S_ISREG(current.st_mode) or not os.path.samestat(properties.metadata, current):
+                raise ValueError("Файл изменился. Откройте его свойства заново.")
+
+            mode = S_IMODE(current.st_mode)
+            updated = mode & ~S_IWUSR if enabled else mode | S_IWUSR
+            if updated != mode:
+                if current.st_nlink > 1:
+                    raise ValueError("У файла несколько жёстких ссылок. Изменение прав затронуло бы их все.")
+                os.chmod(target.name, updated, dir_fd=parent_fd, follow_symlinks=False)
+        finally:
+            os.close(parent_fd)
 
     def create_file(self, name: str) -> Path:
         target = self._entry_path(name)

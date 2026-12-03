@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from stat import S_IMODE
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
@@ -41,7 +42,7 @@ class FileWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.workspace.read_directory(documents.parent), entries)
         self.assertEqual(self.workspace.current, self.root)
 
-    def test_creates_entries_and_rejects_invalid_names(self):
+    def test_creates_entries_and_reads_file_properties(self):
         notes = self.workspace.create_file("Заметки.txt")
         self.assertEqual(notes, self.root / "Заметки.txt")
         self.assertEqual(notes.read_bytes(), b"")
@@ -61,6 +62,32 @@ class FileWorkspaceTests(unittest.TestCase):
             confirmation.assert_not_called()
         self.assertEqual(self.workspace.read_directory(), entries)
         self.assertFalse((self.base / "Вне папки").exists())
+
+        notes.write_bytes(b"draft")
+        notes.chmod(0o664)
+        modified_at = 1_700_000_000
+        os.utime(notes, (modified_at, modified_at))
+        properties = self.workspace.file_properties(notes.name)
+        self.assertEqual(properties.path, notes)
+        self.assertEqual(properties.path.suffix, ".txt")
+        self.assertEqual(properties.metadata.st_size, 5)
+        self.assertEqual(properties.metadata.st_mtime, modified_at)
+        self.assertFalse(properties.read_only)
+
+        if MOVE_SUPPORTED:
+            self.workspace.set_read_only(properties, True)
+            updated = self.workspace.file_properties(notes.name)
+            self.assertTrue(updated.read_only)
+            self.assertEqual(S_IMODE(updated.metadata.st_mode), 0o464)
+            self.workspace.set_read_only(updated, False)
+            self.assertEqual(S_IMODE(notes.stat().st_mode), 0o664)
+            self.assertEqual(notes.read_bytes(), b"draft")
+
+            outside_link = self.base / "Другое имя заметок.txt"
+            outside_link.hardlink_to(notes)
+            with self.assertRaisesRegex(ValueError, "жёстких ссылок"):
+                self.workspace.set_read_only(properties, True)
+            self.assertEqual(S_IMODE(outside_link.stat().st_mode), 0o664)
 
         documents = self.root / "Документы"
         documents.mkdir()
@@ -266,12 +293,25 @@ class FileWorkspaceTests(unittest.TestCase):
         self.assertEqual(list(documents.iterdir()), [nested])
         self.assertEqual(list(nested.iterdir()), [])
         with self.assertRaises(ValueError):
+            self.workspace.file_properties(link.name)
+        with self.assertRaises(ValueError):
             self.workspace.rename_entry(link.name, "Другая ссылка")
         confirmation = Mock(return_value=True)
         with self.assertRaises(ValueError):
             self.workspace.delete_entry(link.name, confirmation)
         confirmation.assert_not_called()
         self.assertTrue(link.is_symlink())
+
+        properties = self.workspace.file_properties(notes.name)
+        if MOVE_SUPPORTED:
+            notes.rename(notes.with_name("Старая заметка.txt"))
+            outside_file = self.base / "Личный файл.txt"
+            outside_file.touch()
+            outside_file.chmod(0o600)
+            notes.symlink_to(outside_file)
+            with self.assertRaisesRegex(ValueError, "Файл изменился"):
+                self.workspace.set_read_only(properties, True)
+            self.assertEqual(S_IMODE(outside_file.stat().st_mode), 0o600)
 
         current = self.root / "Текущая папка"
         current.mkdir()
@@ -286,5 +326,9 @@ class FileWorkspaceTests(unittest.TestCase):
             self.workspace.rename_entry(notes.name, "Новое имя.txt")
         with self.assertRaises(PermissionError):
             self.workspace.delete_entry(notes.name, confirmation)
+        with self.assertRaises(PermissionError):
+            self.workspace.file_properties(notes.name)
+        with self.assertRaises(PermissionError):
+            self.workspace.set_read_only(properties, True)
         confirmation.assert_not_called()
         self.assertEqual(list(outside.iterdir()), [])

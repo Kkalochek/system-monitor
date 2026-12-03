@@ -1,9 +1,12 @@
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
+from stat import filemode
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from system_monitor.files import FileEntry, FileWorkspace
+from system_monitor.files import FileEntry, FileProperties, FileWorkspace
+from system_monitor.metrics import format_bytes
 
 
 ENTRY_TYPES = {
@@ -62,6 +65,10 @@ class FileBrowser(ttk.Frame):
         self.rename_button.pack(side="left")
         self.delete_button = ttk.Button(entry_actions, text="Удалить…", command=self.delete_entry, state="disabled")
         self.delete_button.pack(side="left", padx=8)
+        self.properties_button = ttk.Button(
+            entry_actions, text="Свойства…", command=self.show_file_properties, state="disabled",
+        )
+        self.properties_button.pack(side="left")
 
         table_frame = ttk.Frame(self)
         table_frame.grid(row=3, column=0, sticky="nsew")
@@ -123,6 +130,35 @@ class FileBrowser(ttk.Frame):
         enabled = entry is not None and entry.kind in {"file", "directory"}
         for button in (self.copy_button, self.move_button, self.rename_button, self.delete_button):
             button.configure(state="normal" if enabled else "disabled")
+        is_file = entry is not None and entry.kind == "file"
+        self.properties_button.configure(state="normal" if is_file else "disabled")
+
+    def show_file_properties(self):
+        workspace = self.workspace
+        entry = self.selected_entry()
+        if workspace is None or entry is None or entry.kind != "file":
+            return
+
+        parent = self.winfo_toplevel()
+        title = "Свойства файла"
+        try:
+            properties = workspace.file_properties(entry.name)
+            dialog = FilePropertiesDialog(parent, properties)
+            if dialog.result is None or dialog.result == properties.read_only:
+                return
+            workspace.set_read_only(properties, dialog.result)
+        except FileNotFoundError:
+            messagebox.showerror(title, "Файл или текущая папка больше недоступны.", parent=parent)
+            return
+        except PermissionError as error:
+            detail = "Недостаточно прав для операции с файлом." if error.errno else str(error)
+            messagebox.showerror(title, detail, parent=parent)
+            return
+        except (ValueError, OSError, RuntimeError) as error:
+            messagebox.showerror(title, str(error), parent=parent)
+            return
+
+        self.status.set(f"Права файла «{entry.name}» сохранены.")
 
     def copy_entry(self):
         self.transfer_entry(FileWorkspace.copy_entry, action="скопировать", result="скопирован")
@@ -275,3 +311,56 @@ class FileBrowser(ttk.Frame):
         entry = self.entries.get(row)
         if self.workspace is not None and entry is not None and entry.kind == "directory":
             self.show_directory(self.workspace, self.workspace.current / entry.name)
+
+
+class FilePropertiesDialog(simpledialog.Dialog):
+    def __init__(self, parent, properties: FileProperties):
+        self.properties = properties
+        self.read_only = tk.BooleanVar(master=parent, value=properties.read_only)
+        super().__init__(parent, title="Свойства файла")
+
+    def body(self, master):
+        path = self.properties.path
+        metadata = self.properties.metadata
+        size = format_bytes(metadata.st_size)
+        if metadata.st_size >= 1024:
+            size += f" ({metadata.st_size} Б)"
+        created_at = getattr(metadata, "st_birthtime", None)
+        values = (
+            ("Имя", path.name),
+            ("Расширение", path.suffix or "Без расширения"),
+            ("Полный путь", str(path)),
+            ("Размер", size),
+            ("Изменён", self.format_date(metadata.st_mtime)),
+            ("Создан", self.format_date(created_at)),
+            ("Права доступа", filemode(metadata.st_mode)),
+        )
+
+        master.columnconfigure(1, weight=1)
+        for row, (label, value) in enumerate(values):
+            ttk.Label(master, text=label).grid(row=row, column=0, sticky="w", padx=(6, 12), pady=3)
+            field = ttk.Entry(master, width=48)
+            field.insert(0, value)
+            field.configure(state="readonly")
+            field.grid(row=row, column=1, sticky="ew", padx=(0, 6), pady=3)
+
+        checkbox = ttk.Checkbutton(master, text="Только чтение для владельца", variable=self.read_only)
+        checkbox.grid(row=len(values), column=0, columnspan=2, sticky="w", padx=6, pady=(8, 0))
+        return checkbox
+
+    def buttonbox(self):
+        buttons = ttk.Frame(self)
+        buttons.pack(anchor="e", padx=11, pady=(4, 11))
+        ttk.Button(buttons, text="Сохранить", command=self.ok).pack(side="left", padx=(0, 8))
+        ttk.Button(buttons, text="Отмена", command=self.cancel).pack(side="left")
+        self.bind("<Return>", self.ok)
+        self.bind("<Escape>", self.cancel)
+
+    def apply(self):
+        self.result = self.read_only.get()
+
+    @staticmethod
+    def format_date(timestamp: float | None) -> str:
+        if timestamp is None:
+            return "Недоступно"
+        return datetime.fromtimestamp(timestamp).strftime("%d.%m.%Y %H:%M:%S")
