@@ -5,12 +5,14 @@ from tkinter import filedialog, messagebox, ttk
 from system_monitor.background import BackgroundJob
 from system_monitor.metrics import format_bytes
 from system_monitor.processes import ProcessManager
+from system_monitor.storage import record_operation
 
 
 class ProcessBrowser(ttk.Frame):
-    def __init__(self, parent):
+    def __init__(self, parent, record_event=None):
         super().__init__(parent, padding=(24, 18))
         self.manager = ProcessManager()
+        self.record_event = record_event
         self.worker = BackgroundJob(self, "processes")
         self.owned: set[int] = set()
         self.status = tk.StringVar(master=self, value="Обновите список процессов.")
@@ -70,7 +72,7 @@ class ProcessBrowser(ttk.Frame):
         selected = filedialog.askopenfilename(parent=self.winfo_toplevel(), title="Выберите программу для запуска")
         if selected:
             self.run(
-                lambda: self.manager.start(Path(selected)),
+                lambda: self.process_operation("Запуск", selected, lambda: self.manager.start(Path(selected))),
                 lambda pid: self.refresh(f"Запущен процесс PID {pid}."),
                 "Запуск процесса…",
             )
@@ -85,10 +87,15 @@ class ProcessBrowser(ttk.Frame):
             default=messagebox.NO, parent=self.winfo_toplevel(),
         ):
             self.run(
-                lambda: self.manager.stop(pid),
+                lambda: self.process_operation("Завершение", f"{name} (PID {pid})", lambda: self.manager.stop(pid)),
                 lambda _result: self.refresh(f"Процесс PID {pid} завершён."),
                 "Завершение процесса…",
             )
+
+    def process_operation(self, operation, description, action):
+        if self.record_event is None:
+            return action()
+        return record_operation(self.record_event, "Процессы", operation, description, action)
 
     def run(self, operation, success, progress):
         if self.worker.busy:

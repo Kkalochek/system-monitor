@@ -1,16 +1,21 @@
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+import sqlite3
+from time import monotonic
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import psutil
 
 from system_monitor.file_browser import FileBrowser
+from system_monitor.history_browser import HistoryBrowser
 from system_monitor.metrics import Monitor, Snapshot, format_bytes, get_processes
 from system_monitor.process_browser import ProcessBrowser
 from system_monitor.report import save_report
+from system_monitor.storage import Database, Settings
 
 
 BACKGROUND = "#f3f6f4"
@@ -74,7 +79,7 @@ class UsageChart(tk.Canvas):
 
 
 class MonitorWindow:
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, database: Database | None = None):
         self.root = root
         self.root.title("System Monitor")
         self.root.geometry("920x680")
@@ -83,6 +88,11 @@ class MonitorWindow:
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="monitor")
+        self.database = database
+        self.settings = database.load_settings() if database is not None else Settings()
+        self.history_browser = None
+        self.last_saved = float("-inf")
+        self.storage_error = ""
         self.monitor: Monitor | None = None
         self.snapshot: Snapshot | None = None
         self.sample_job = None
@@ -92,7 +102,7 @@ class MonitorWindow:
         self.disk_target = 0.0
         self.disk_value = tk.DoubleVar(value=0)
 
-        self.interval = tk.StringVar(value="2")
+        self.interval = tk.StringVar(value=str(self.settings.refresh_seconds))
         self.computer = tk.StringVar(value="Получение сведений о компьютере…")
         self.cpu = tk.StringVar(value="—")
         self.cpu_info = tk.StringVar(value="Получение сведений о процессоре…")
@@ -104,6 +114,8 @@ class MonitorWindow:
         self.report_status = tk.StringVar()
 
         self.build()
+        if self.settings.workspace is not None and self.settings.workspace.is_dir():
+            self.file_browser.set_workspace(self.settings.workspace)
         self.start_sample()
 
     def build(self):
@@ -124,9 +136,13 @@ class MonitorWindow:
         notebook.pack(fill="both", expand=True)
         page = tk.Frame(notebook, background=BACKGROUND, padx=24, pady=18)
         notebook.add(page, text="Мониторинг")
-        notebook.add(FileBrowser(notebook), text="Файлы")
-        self.process_browser = ProcessBrowser(notebook)
+        self.file_browser = FileBrowser(notebook, self.save_workspace, self.record_event)
+        notebook.add(self.file_browser, text="Файлы")
+        self.process_browser = ProcessBrowser(notebook, self.record_event)
         notebook.add(self.process_browser, text="Процессы")
+        if self.database is not None:
+            self.history_browser = HistoryBrowser(notebook, self.database, self.settings, self.apply_settings)
+            notebook.add(self.history_browser, text="История и настройки")
         notebook.bind("<<NotebookTabChanged>>", self.update_active_tab)
         page.columnconfigure((0, 1), weight=1, uniform="half")
         page.rowconfigure(2, weight=1)
@@ -193,8 +209,43 @@ class MonitorWindow:
             ).pack(fill="x")
 
     def update_active_tab(self, event):
-        if event.widget.select() == str(self.process_browser):
+        selected = event.widget.select()
+        if selected == str(self.process_browser):
             self.process_browser.refresh()
+        elif self.history_browser is not None and selected == str(self.history_browser):
+            self.history_browser.refresh()
+
+    def record_event(self, category, operation, description, status):
+        if self.database is not None:
+            try:
+                self.database.add_event(category, operation, description, status)
+            except (OSError, sqlite3.Error) as error:
+                self.storage_error = f"Ошибка записи в журнал. {error}"
+
+    def save_workspace(self, path):
+        self.apply_settings(replace(self.settings, workspace=path))
+
+    def apply_settings(self, settings: Settings):
+        try:
+            if self.database is not None:
+                self.database.save_settings(settings)
+        except (OSError, sqlite3.Error) as error:
+            self.interval.set(str(self.settings.refresh_seconds))
+            messagebox.showerror("Настройки не сохранены", str(error), parent=self.root)
+            return
+
+        refresh_changed = settings.refresh_seconds != self.settings.refresh_seconds
+        self.settings = settings
+        self.interval.set(str(settings.refresh_seconds))
+        current_root = self.file_browser.workspace.root if self.file_browser.workspace else None
+        if current_root != settings.workspace:
+            self.file_browser.set_workspace(settings.workspace)
+        if self.history_browser is not None:
+            self.history_browser.show_settings(settings)
+            self.history_browser.status.set("Настройки сохранены.")
+        if refresh_changed and self.sample_timer is not None:
+            self.root.after_cancel(self.sample_timer)
+            self.start_sample()
 
     def metric_card(self, page, column, title, value, detail, color):
         card = tk.Frame(page, background=SURFACE, padx=18, pady=10)
@@ -219,8 +270,19 @@ class MonitorWindow:
 
     def start_sample(self):
         self.sample_timer = None
-        self.sample_job = self.executor.submit(self.collect)
+        self.sample_job = self.executor.submit(self.collect_and_store)
         self.poll_sample()
+
+    def collect_and_store(self):
+        snapshot = self.collect()
+        if self.database is not None and monotonic() - self.last_saved >= self.settings.save_seconds:
+            try:
+                self.database.add_sample(snapshot)
+            except (OSError, sqlite3.Error) as error:
+                self.storage_error = f"Ошибка записи в историю. {error}"
+            else:
+                self.last_saved = monotonic()
+        return snapshot
 
     def poll_sample(self):
         if not self.sample_job.done():
@@ -228,15 +290,16 @@ class MonitorWindow:
             return
         try:
             self.update_sample(self.sample_job.result())
+            if self.storage_error:
+                self.status.set(self.storage_error)
+                self.storage_error = ""
         except (OSError, psutil.Error) as error:
             self.status.set(f"Ошибка получения показателей. {error}")
         self.sample_job = None
         self.sample_timer = self.root.after(int(self.interval.get()) * 1000, self.start_sample)
 
     def change_interval(self, _event):
-        if self.sample_timer is not None:
-            self.root.after_cancel(self.sample_timer)
-            self.start_sample()
+        self.apply_settings(replace(self.settings, refresh_seconds=int(self.interval.get())))
 
     def update_sample(self, snapshot: Snapshot):
         self.snapshot = snapshot
@@ -324,5 +387,7 @@ class MonitorWindow:
 
     def close(self):
         self.process_browser.worker.close()
+        if self.history_browser is not None:
+            self.history_browser.worker.close()
         self.executor.shutdown(wait=False, cancel_futures=True)
         self.root.destroy()

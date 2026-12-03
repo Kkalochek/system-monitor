@@ -7,6 +7,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from system_monitor.files import FileEntry, FileProperties, FileWorkspace
 from system_monitor.metrics import format_bytes
+from system_monitor.storage import record_operation
 
 
 ENTRY_TYPES = {
@@ -18,9 +19,11 @@ ENTRY_TYPES = {
 
 
 class FileBrowser(ttk.Frame):
-    def __init__(self, parent):
+    def __init__(self, parent, save_workspace=None, record_event=None):
         super().__init__(parent, padding=(24, 18))
         self.workspace: FileWorkspace | None = None
+        self.save_workspace = save_workspace
+        self.record_event = record_event
         self.entries: dict[str, FileEntry] = {}
         self.path = tk.StringVar(master=self)
         self.status = tk.StringVar(master=self, value="Выберите рабочую папку.")
@@ -93,19 +96,33 @@ class FileBrowser(ttk.Frame):
         selected = filedialog.askdirectory(parent=parent, title="Выберите рабочую папку", initialdir=str(initial))
         if not selected:
             return
-        try:
-            workspace = FileWorkspace(Path(selected))
-        except (OSError, RuntimeError) as error:
-            messagebox.showerror("Не удалось выбрать папку", str(error), parent=parent)
-            return
-        self.show_directory(workspace)
+        if self.set_workspace(Path(selected)) and self.save_workspace is not None:
+            self.save_workspace(self.workspace.root)
 
-    def show_directory(self, workspace: FileWorkspace, directory: Path | None = None):
+    def set_workspace(self, path: Path | None) -> bool:
+        if path is None:
+            self.workspace = None
+            self.table.delete(*self.table.get_children())
+            self.entries.clear()
+            self.path.set("")
+            self.status.set("Выберите рабочую папку.")
+            for button in (self.up_button, self.refresh_button, self.create_file_button, self.create_directory_button):
+                button.configure(state="disabled")
+            self.update_selection_buttons()
+            return True
+        try:
+            workspace = FileWorkspace(path)
+        except (OSError, RuntimeError) as error:
+            messagebox.showerror("Не удалось выбрать папку", str(error), parent=self.winfo_toplevel())
+            return False
+        return self.show_directory(workspace)
+
+    def show_directory(self, workspace: FileWorkspace, directory: Path | None = None) -> bool:
         try:
             entries = workspace.read_directory(directory)
         except (OSError, RuntimeError) as error:
             messagebox.showerror("Не удалось открыть папку", str(error), parent=self.winfo_toplevel())
-            return
+            return False
 
         self.workspace = workspace
         self.table.delete(*self.table.get_children())
@@ -120,6 +137,12 @@ class FileBrowser(ttk.Frame):
         self.create_file_button.configure(state="normal")
         self.create_directory_button.configure(state="normal")
         self.update_selection_buttons()
+        return True
+
+    def file_operation(self, operation, description, action):
+        if self.record_event is None:
+            return action()
+        return record_operation(self.record_event, "Файлы", operation, description, action)
 
     def selected_entry(self) -> FileEntry | None:
         selection = self.table.selection()
@@ -146,7 +169,11 @@ class FileBrowser(ttk.Frame):
             dialog = FilePropertiesDialog(parent, properties)
             if dialog.result is None or dialog.result == properties.read_only:
                 return
-            workspace.set_read_only(properties, dialog.result)
+            action = "включено" if dialog.result else "выключено"
+            self.file_operation(
+                "Права доступа", f"{properties.path} — только чтение {action}",
+                lambda: workspace.set_read_only(properties, dialog.result),
+            )
         except FileNotFoundError:
             messagebox.showerror(title, "Файл или текущая папка больше недоступны.", parent=parent)
             return
@@ -183,7 +210,10 @@ class FileBrowser(ttk.Frame):
 
         title = f"Не удалось {action}"
         try:
-            target = transfer(workspace, entry.name, Path(destination))
+            target = self.file_operation(
+                action.capitalize(), f"{workspace.current / entry.name} → {destination}",
+                lambda: transfer(workspace, entry.name, Path(destination)),
+            )
         except FileExistsError:
             messagebox.showerror(title, f"Имя «{entry.name}» уже занято в папке назначения.", parent=parent)
             return
@@ -214,7 +244,10 @@ class FileBrowser(ttk.Frame):
 
         title = "Не удалось переименовать"
         try:
-            renamed = workspace.rename_entry(entry.name, name)
+            renamed = self.file_operation(
+                "Переименование", f"{workspace.current / entry.name} → {name}",
+                lambda: workspace.rename_entry(entry.name, name),
+            )
         except FileExistsError:
             messagebox.showerror(title, f"Имя «{name}» уже занято в текущей папке.", parent=parent)
             return
@@ -241,7 +274,10 @@ class FileBrowser(ttk.Frame):
         parent = self.winfo_toplevel()
         title = "Не удалось удалить"
         try:
-            deleted = workspace.delete_entry(entry.name, self.confirm_delete)
+            deleted = self.file_operation(
+                "Удаление", str(workspace.current / entry.name),
+                lambda: workspace.delete_entry(entry.name, self.confirm_delete),
+            )
         except FileNotFoundError:
             messagebox.showerror(title, "Объект или текущая папка больше недоступны.", parent=parent)
             return
@@ -278,7 +314,7 @@ class FileBrowser(ttk.Frame):
             return
 
         try:
-            created = create(workspace, name)
+            created = self.file_operation(title, str(workspace.current / name), lambda: create(workspace, name))
         except FileExistsError:
             messagebox.showerror(title, f"Имя «{name}» уже занято в текущей папке.", parent=parent)
             return

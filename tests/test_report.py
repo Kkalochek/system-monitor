@@ -24,7 +24,7 @@ class ReportTests(TestCase):
             disks=(Disk("/test", "test-disk", 1000, 900, 100, 90),),
         )
 
-    def test_saves_report_with_metrics_disks_and_processes(self):
+    def test_builds_report_and_handles_save_failures(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "отчёт.html"
             processes = [Process(42, "test-process", 1024), Process(43, "<test & process>", None)]
@@ -37,8 +37,9 @@ class ReportTests(TestCase):
         self.assertNotIn("<test & process>", html)
         self.assertIn("Недоступно", html)
         self.assertIn("Нет доступных данных", render_report(self.snapshot, []))
+        self.check_save_failures()
 
-    def test_failed_saves_preserve_destination_and_leave_no_files(self):
+    def check_save_failures(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             existing = root / "directory.html"
