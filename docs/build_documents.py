@@ -229,7 +229,7 @@ def testing(app_results, desktop_ok):
             chart.add(Rect(110, y, 275 * counts[label] / len(CASES), 12, fillColor=TEAL, strokeColor=None))
         chart.add(String(394, y + 3, str(counts[label]), fontName="Heading", fontSize=9, fillColor=NAVY))
     report += [chart, table(("№", "Модуль", "Средство", "Результат"), rows, [38, 104, 168, WIDTH - 310], padding=3)]
-    return counts, report
+    return report
 
 
 def operator():
@@ -271,68 +271,15 @@ def operator():
     save("operator-manual.pdf", "Руководство оператора", "ГОСТ 19.505-79", story)
 
 
-def practice(counts, mobile_results):
-    figure_count = sum((EVIDENCE / f"{name}.png").exists() for name in ("monitor", "files", "processes", "events"))
-    story = sections(
-        ("1. Проектирование и средства", "Разделение на модули позволило использовать один замер в интерфейсе, базе и API. Для базы выбран SQLite, для связи Android и Mac применён HTTP с JSON."),
-        ("2. Ресурсы и графики", "psutil получает загрузку ЦП, память и диски. Tkinter отображает две серии последних 60 замеров. Индикатор накопителя плавно приближается к очередному значению."),
-        ("3. Файловый менеджер", "В рабочей папке доступны создание, копирование, перемещение, переименование, удаление и свойства файлов. Переименование использует системную защиту от перезаписи, а удаление запрашивает подтверждение."),
-        ("4. Процессы", "Процессы перечисляются через psutil. Для завершения применяется объект подпроцесса, который сохранился после запуска из приложения. Проверен запуск и остановка временного тестового процесса."),
-        ("5. База данных", "Отбор истории выполняется по времени, журнал хранит результаты действий, а настройки автоматически читаются при повторном открытии базы."),
-        ("6. Мобильное приложение", "Android-клиент реализует два экрана, тест подключения, запросы по таймеру и проверку получаемых показаний. APK версии 1.0 собран для API 26 и новее."),
-        ("7. Испытания", f"Пройдено {counts['Пройден']} сценариев, ожидают проверки {counts['Ожидает проверки']}. Пройдено 10 автотестов. Снимков настольного интерфейса в комплекте: {figure_count}."),
-    )
-    story += [table(("Проверка", "Данные"), [
-        ("Покрытие протоколом", "Сценарии с 01 по 24. Для каждого указаны ожидаемый результат и фактический статус."),
-        ("Проверки Android", ", ".join(sorted(mobile_results)) if mobile_results else "Сборка APK завершена. Проверки подключения на Android ожидают прогона."),
-    ], [152, WIDTH - 152])]
-    story += [PageBreak()] + sections(
-        ("8. Отладка", (
-            "Проверены конфликт имён при переименовании, запрет завершения постороннего PID и формирование ответа API. Команды pdb позволяют видеть переменные, проходить шаги и смотреть стек вызовов.",
-        )),
-    )
-    for index, title in ((1, "Переименование"), (2, "Ограничение завершения"), (3, "Сериализация замера")):
-        evidence = EVIDENCE / f"debug-{index}.txt"
-        if evidence.exists():
-            lines = []
-            for line in evidence.read_text(encoding="utf-8").splitlines():
-                if line.startswith("(Pdb)") or line.startswith("Результат"):
-                    lines.append(line[:100])
-            story += [p(title, HEADING), *[p(line, SMALL) for line in lines[:3]], p(lines[-1], SMALL)]
-    story += sections(
-        ("9. Рефакторинг", (
-            "cd3341b. Подготовка исходного и целевого путей вынесена в общую функцию. Копирование и перемещение используют одинаковые проверки границы.",
-            "13bcd08. Проверка нового имени выделена из построения пути. Перемещение и переименование вызывают общую системную операцию смены пути с защитой от перезаписи.",
-        )),
-        ("10. Оптимизация", "4e67898. SQLite получил индекс времени. На временной базе из 120 000 строк сравнили по 21 запуску выборки 60 записей. Медиана сократилась с 11,569 мс до 0,839 мс при одинаковом запросе."),
-        ("11. Документация и сдача", "Подготовлены техническое задание, описание, методика, руководство и протокол. Для сдачи нужен адрес GitLab-репозитория и доступ преподавателя."),
-        ("12. Заключение", "Собран комплекс из настольной части, SQLite, HTTP API и Android-клиента. Подтверждённые результаты и проверки, которые предстоит провести, указаны в протоколе."),
-    )
-    snapshot = EVIDENCE / "status.json"
-    if snapshot.exists():
-        data = json.loads(snapshot.read_text(encoding="utf-8"))
-        story += [p("Фактический ответ API", HEADING), p(
-            f"Компьютер: {data['computerName']}. Замер: {data['timestamp']}. ЦП: {data['cpu']['usagePercent']} %. "
-            f"Память: {data['memory']['usagePercent']} %. Имя компьютера обезличено. "
-            "Полный ответ сохранён в evidence/status.json.",
-        )]
-    if all((EVIDENCE / f"debug-{index}.png").is_file() for index in (1, 2, 3)):
-        story += [PageBreak(), p("Приложение. Сеансы отладки", HEADING)]
-        for index, caption in enumerate(("Конфликт имён", "Проверка разрешённого PID", "Поля ответа API"), 1):
-            story += figure(f"debug-{index}.png", f"Сеанс {index}. {caption}.", 180)
-    save("practice-report.pdf", "Отчёт по учебной практике", "УП.01 · специальность 09.02.07", story)
-
-
 def main():
     verified = EVIDENCE / "mobile-verified.json"
     mobile_results = set(json.loads(verified.read_text(encoding="utf-8"))) if verified.exists() else set()
     desktop_ok = (EVIDENCE / "status.json").exists()
     spec()
     description()
-    counts, result = testing(mobile_results, desktop_ok)
+    result = testing(mobile_results, desktop_ok)
     operator()
     save("test-protocol.pdf", "Протокол испытаний", "Результаты проверки программного комплекса", result)
-    practice(counts, mobile_results)
 
 
 if __name__ == "__main__":
