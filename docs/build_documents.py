@@ -18,7 +18,7 @@ from reportlab.platypus import (
 
 
 ROOT = Path(__file__).resolve().parent
-EVIDENCE = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "evidence"
+EVIDENCE = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "Скриншоты"
 FONT_DIR = Path("/System/Library/Fonts/Supplemental")
 pdfmetrics.registerFont(TTFont("Body", str(FONT_DIR / "Arial.ttf")))
 pdfmetrics.registerFont(TTFont("Heading", str(FONT_DIR / "Arial Bold.ttf")))
@@ -125,7 +125,7 @@ def architecture():
 
 
 def spec():
-    save("technical-specification.pdf", "Техническое задание", "ГОСТ 19.201-78", sections(
+    save("Техническое задание.pdf", "Техническое задание", "ГОСТ 19.201-78", sections(
         ("1. Введение", "System Monitor предназначен для учебного мониторинга ресурсов Mac и просмотра текущих показателей на Android."),
         ("2. Основание для разработки", "Задание учебной практики УП.01 по специальности 09.02.07 и индивидуальный модуль № 7."),
         ("3. Назначение разработки", "Оператор наблюдает за процессором, памятью и дисками, работает с файлами в выбранной папке и управляет собственными тестовыми процессами."),
@@ -166,7 +166,7 @@ def description():
         ("6. Входные данные", "Системные показатели, путь к рабочей папке, имена объектов, выбранные программы, интервалы и порт. На Android задаются адрес компьютера, порт и период обновления."),
         ("7. Выходные данные", "Графики, список файлов и процессов, SQLite-история, журнал, HTML-отчёт и JSON. Методы GET /api/health и GET /api/status возвращают состояние сервера и текущие показания."),
     )
-    save("program-description.pdf", "Описание программы", "ГОСТ 19.402-78", story)
+    save("Описание программы.pdf", "Описание программы", "ГОСТ 19.402-78", story)
 
 
 CASES = (
@@ -207,7 +207,7 @@ def testing(app_results, desktop_ok):
     )
     widths = [30, 67, 183, WIDTH - 280]
     plan += [table(("№", "Модуль", "Действие", "Ожидаемый результат"), [case[:4] for case in CASES], widths)]
-    save("test-methodology.pdf", "Программа и методика испытаний", "ГОСТ 19.301-79", plan)
+    save("Программа и методика испытаний.pdf", "Программа и методика испытаний", "ГОСТ 19.301-79", plan)
 
     rows = []
     for number, area, action, result, tool in CASES:
@@ -268,7 +268,7 @@ def operator():
             Table([android_views], hAlign="CENTER"),
             p("Рисунок 5. Мониторинг и настройки Android в эмуляторе.", CAPTION),
         ])]
-    save("operator-manual.pdf", "Руководство оператора", "ГОСТ 19.505-79", story)
+    save("Руководство оператора.pdf", "Руководство оператора", "ГОСТ 19.505-79", story)
 
 
 def main():
@@ -279,7 +279,7 @@ def main():
     description()
     result = testing(mobile_results, desktop_ok)
     operator()
-    save("test-protocol.pdf", "Протокол испытаний", "Результаты проверки программного комплекса", result)
+    save("Протокол испытаний.pdf", "Протокол испытаний", "Результаты проверки программного комплекса", result)
 
 
 if __name__ == "__main__":
