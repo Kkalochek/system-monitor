@@ -116,6 +116,8 @@ printf '%s\n' "$practice_process"
 
 - [Техническое задание](docs/technical-specification.pdf) и [описание программы](docs/program-description.pdf) со схемами и алгоритмами.
 - [Программа и методика испытаний](docs/test-methodology.pdf) с 24 сценариями и [протокол испытаний](docs/test-protocol.pdf) с результатами.
-- [Руководство оператора](docs/operator-manual.pdf) и [отчёт по учебной практике](docs/practice-report.pdf).
+- [Руководство оператора](docs/operator-manual.pdf).
+- Отчёт по учебной практике в [PDF](docs/practice-report.pdf) и [Word](docs/practice-report.docx).
+- [Презентация для защиты](docs/practice-defense.pptx) с заметками докладчика.
 
-Для обновления PDF на Mac запусти `python docs/build_documents.py` в окружении с ReportLab. Снимки тестовых окон, пример JSON и протоколы отладки хранятся в `docs/evidence`.
+Для обновления технических документов и протокола на Mac запусти `python docs/build_documents.py` в окружении с ReportLab. Отчёт редактируется в Word и отдельно сохраняется в PDF. Снимки тестовых окон, пример JSON и протоколы отладки хранятся в `docs/evidence`.
