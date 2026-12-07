@@ -1,29 +1,19 @@
 import os
 from pathlib import Path
-import plistlib
 import subprocess
+import sys
 
 from system_monitor.metrics import Process, get_processes
 
 
-def resolve_executable(selection: Path) -> Path:
-    executable = selection.resolve(strict=True)
-    if executable.is_dir() and executable.suffix.lower() == ".app":
-        bundle = executable
-        try:
-            with (bundle / "Contents" / "Info.plist").open("rb") as file:
-                name = plistlib.load(file).get("CFBundleExecutable")
-        except (OSError, ValueError, TypeError, AttributeError) as error:
-            raise ValueError("Не удалось прочитать сведения о приложении macOS.") from error
-        if not isinstance(name, str) or name in {"", ".", ".."} or Path(name).name != name or "\x00" in name:
-            raise ValueError("Не найден исполняемый файл приложения macOS.")
-        executable = (bundle / "Contents" / "MacOS" / name).resolve(strict=True)
-        if not executable.is_relative_to(bundle):
-            raise ValueError("Исполняемый файл находится за пределами приложения macOS.")
-
-    if not executable.is_file() or not os.access(executable, os.X_OK):
-        raise ValueError("Выберите исполняемый файл с правом запуска или приложение macOS.")
-    return executable
+def mac_application(selection: Path) -> Path | None:
+    if selection.suffix.lower() == ".app" and selection.is_dir():
+        return selection
+    macos = selection.parent
+    bundle = macos.parent.parent
+    if macos.name == "MacOS" and macos.parent.name == "Contents" and bundle.suffix.lower() == ".app":
+        return bundle
+    return None
 
 
 class ProcessManager:
@@ -34,8 +24,22 @@ class ProcessManager:
         self.children = {pid: child for pid, child in self.children.items() if child.poll() is None}
         return get_processes(), set(self.children)
 
-    def start(self, selection: Path) -> int:
-        executable = resolve_executable(selection)
+    def start(self, selection: Path) -> int | None:
+        executable = selection.resolve(strict=True)
+        application = mac_application(executable) if sys.platform == "darwin" else None
+        if application is not None:
+            try:
+                subprocess.run(["/usr/bin/open", "-a", str(application)], check=True,
+                               capture_output=True, text=True, timeout=10)
+            except subprocess.CalledProcessError as error:
+                detail = (error.stderr or "").strip()
+                raise OSError(f"macOS не удалось открыть «{application.stem}». {detail}".rstrip()) from error
+            except subprocess.TimeoutExpired as error:
+                raise TimeoutError(f"macOS не подтвердила открытие «{application.stem}» за 10 секунд.") from error
+            return None
+
+        if not executable.is_file() or not os.access(executable, os.X_OK):
+            raise ValueError("Выберите исполняемый файл с правом запуска или приложение macOS.")
         child = subprocess.Popen(
             [str(executable)], cwd=executable.parent,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -46,7 +50,7 @@ class ProcessManager:
     def stop(self, pid: int) -> None:
         child = self.children.get(pid)
         if child is None:
-            raise PermissionError("Можно завершать только процессы, запущенные в этой вкладке.")
+            raise PermissionError("Можно завершать только тестовые процессы, запущенные из этой вкладки.")
         if child.poll() is not None:
             self.children.pop(pid)
             raise ProcessLookupError("Процесс уже завершился.")

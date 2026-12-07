@@ -1,7 +1,10 @@
 import os
 from pathlib import Path
+from subprocess import CalledProcessError
+import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from system_monitor.processes import ProcessManager
 
@@ -33,3 +36,22 @@ class ProcessTests(TestCase):
         self.assertNotIn(pid, manager.snapshot()[1])
         with self.assertRaises(PermissionError):
             manager.stop(pid)
+
+        if sys.platform == "darwin":
+            with TemporaryDirectory() as directory:
+                application = Path(directory).resolve() / "Тестовое приложение.app"
+                executable = application / "Contents" / "MacOS" / "Программа"
+                executable.parent.mkdir(parents=True)
+                executable.touch()
+                command = ["/usr/bin/open", "-a", str(application)]
+
+                for selection in (application, executable):
+                    with self.subTest(selection=selection), patch("system_monitor.processes.subprocess.run") as launch:
+                        self.assertIsNone(manager.start(selection))
+                        launch.assert_called_once_with(command, check=True, capture_output=True, text=True, timeout=10)
+                        self.assertEqual(manager.children, {})
+
+                error = CalledProcessError(1, command, stderr="Приложение не найдено")
+                with patch("system_monitor.processes.subprocess.run", side_effect=error):
+                    with self.assertRaisesRegex(OSError, "Приложение не найдено"):
+                        manager.start(application)

@@ -65,15 +65,17 @@ class ProcessBrowser(ttk.Frame):
             ))
         if selection is not None and self.table.exists(str(selection)):
             self.table.selection_set(str(selection))
-        self.status.set(message or f"Процессов: {len(processes)}. Можно завершать процессы, запущенные здесь.")
+        self.status.set(message or f"Процессов: {len(processes)}. Можно завершать тестовые процессы, запущенные здесь.")
         self.update_buttons()
 
     def start_process(self):
         selected = filedialog.askopenfilename(parent=self.winfo_toplevel(), title="Выберите программу для запуска")
         if selected:
+            path = Path(selected)
             self.run(
-                lambda: self.process_operation("Запуск", selected, lambda: self.manager.start(Path(selected))),
-                lambda pid: self.refresh(f"Запущен процесс PID {pid}."),
+                lambda: self.process_operation("Запуск", selected, lambda: self.manager.start(path)),
+                lambda pid: self.refresh(f"Запущен процесс PID {pid}." if pid is not None else
+                                         f"Приложение «{path.stem}» открыто через macOS."),
                 "Запуск процесса…",
             )
 
