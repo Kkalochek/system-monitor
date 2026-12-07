@@ -91,10 +91,15 @@ class MonitorWindow:
 
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="monitor")
         self.database = database
-        self.settings = database.load_settings() if database is not None else Settings()
+        self.settings = Settings()
+        self.storage_error = ""
+        if database is not None:
+            try:
+                self.settings = database.load_settings()
+            except (OSError, sqlite3.Error) as error:
+                self.storage_error = f"Не удалось прочитать настройки. {error}"
         self.history_browser = None
         self.last_saved = float("-inf")
-        self.storage_error = ""
         self.monitor: Monitor | None = None
         self.snapshot: Snapshot | None = None
         self.api_payload: dict | None = None
